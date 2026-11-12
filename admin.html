@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Admin</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="/static/fetch-resiliente.js"></script>
+<link rel="stylesheet" href="/static/tooltips.css">
+<script defer src="/static/tooltips.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  body::before { content: ''; position: fixed; inset: 0; background: radial-gradient(circle at 25% 0%, rgba(var(--accent-rgb), 0.05), transparent 60%); pointer-events: none; z-index: -1; }
+  /* Cabeçalho: mesmas regras das páginas do Comercial, para o componente único renderizar
+     igual nas duas áreas (era a divergência que deixava o Admin com outra cara). */
+  .top-bar { padding: 14px 26px; display: flex; justify-content: space-between; align-items: center;
+             gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--border);
+             background: rgba(var(--surface-rgb), 0.7); backdrop-filter: blur(6px); }
+  .top-bar .brand { display: flex; align-items: center; gap: 12px; }
+  .top-bar .brand .mark {
+    width: 36px; height: 36px; border-radius: 8px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; color: var(--sobre-accent); font-size: 1.05rem;
+  }
+  .top-bar h1 {
+    font-size: 1.3rem; font-weight: 700;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .meta { font-size: 0.74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+  .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn-sm {
+    padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border);
+    color: var(--text); font-family: 'DM Sans', sans-serif; font-weight: 500;
+    font-size: 0.78rem; border-radius: 7px; cursor: pointer; transition: all 0.15s;
+    text-decoration: none; display: inline-block;
+  }
+  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .btn-sm.active { border-color: var(--accent); color: var(--accent); }
+  .container { padding: 22px 26px; max-width: 1400px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; font-weight: 700; margin-bottom: 16px; }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 16px; margin-bottom: 16px; }
+  .panel h2 { font-size: 0.86rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+  th { color: var(--text-dim); font-weight: 600; font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; background: var(--surface2); }
+  tr:hover td { background: var(--surface2); }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; }
+  .b-admin    { background: rgba(var(--accent-rgb), 0.15); color: var(--accent); }
+  .b-supervisor { background: rgba(var(--orange-rgb), 0.15); color: var(--orange); }
+  .b-vendedor { background: rgba(var(--green-rgb), 0.15); color: var(--green); }
+  .b-viewer   { background: var(--surface2); color: var(--text-dim); }
+  .b-inativo  { background: rgba(var(--red-rgb), 0.15); color: var(--red); }
+  .btn { padding: 6px 12px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); border-radius: 6px; cursor: pointer; font-size: 0.78rem; font-family: inherit; font-weight: 500; }
+  .btn:hover { border-color: var(--accent); }
+  .btn-primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--sobre-accent); border-color: transparent; font-weight: 700; }
+  .btn-danger { color: var(--red); border-color: rgba(var(--red-rgb), 0.3); }
+  .btn-success { color: var(--green); border-color: rgba(var(--green-rgb), 0.3); }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .ff { display: flex; flex-direction: column; gap: 4px; }
+  .ff label { font-size: 0.72rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
+  .ff input, .ff select { background: var(--surface2); border: 1px solid var(--border); color: var(--text); padding: 7px 10px; border-radius: 6px; font-size: 0.84rem; font-family: inherit; }
+  .ff input:focus, .ff select:focus { outline: none; border-color: var(--accent); }
+  .ff.full { grid-column: 1 / -1; }
+  /* Chips de destinatários adicionais (CC) */
+  .cc-chips {
+    display: flex; flex-wrap: wrap; gap: 6px; padding: 6px;
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 6px;
+    min-height: 36px; align-items: center; cursor: text;
+  }
+  .cc-chips:focus-within { border-color: var(--accent); }
+  .cc-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: rgba(var(--accent-rgb), 0.14); color: var(--accent);
+    padding: 3px 8px; border-radius: 12px; font-size: 0.76rem;
+    font-family: 'JetBrains Mono', monospace;
+  }
+  .cc-chip .x { cursor: pointer; color: var(--text-dim); font-weight: 700; padding: 0 2px; }
+  .cc-chip .x:hover { color: var(--red); }
+  .cc-chips input {
+    border: none; background: transparent; padding: 2px 4px;
+    flex: 1; min-width: 180px; outline: none; font-size: 0.84rem;
+    color: var(--text); font-family: inherit;
+  }
+  /* Patch K — chips de segmento RFM (mesmo padrão visual da tela /carteira) */
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    padding: 5px 11px; border-radius: 14px; border: 1px solid var(--border);
+    cursor: pointer; font-size: 0.76rem; color: var(--text-dim);
+    user-select: none; transition: all 0.12s; background: transparent;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--text); }
+  .chip.active { background: var(--accent); color: var(--sobre-accent); font-weight: 600; border-color: var(--accent); }
+  .chip.g-champions.active          { background: var(--green);   border-color: var(--green); }
+  .chip.g-loyal.active              { background: var(--accent);  border-color: var(--accent); }
+  .chip.g-cant_lose.active          { background: var(--orange);  border-color: var(--orange); }
+  .chip.g-at_risk.active            { background: var(--yellow);  border-color: var(--yellow); color: var(--bg); }
+  .chip.g-potential_loyalist.active { background: var(--accent2); border-color: var(--accent2); }
+  .chip.g-new.active                { background: var(--purple);  border-color: var(--purple); }
+  .chip.g-hibernating.active        { background: var(--gray);    border-color: var(--gray); }
+  .chip.g-lost.active               { background: var(--red);     border-color: var(--red); }
+  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .toolbar .grow { flex: 1; }
+  .modal-bg { position: fixed; inset: 0; background: rgba(var(--sombra-rgb), 0.7); display: none; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+  .modal-bg.show { display: flex; }
+  .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 22px; width: 100%; max-width: 600px; max-height: 90vh; overflow-y: auto; }
+  .modal h3 { font-size: 1.1rem; margin-bottom: 14px; }
+  .modal-acoes { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .toast { position: fixed; bottom: 20px; right: 20px; background: var(--surface); border: 1px solid var(--accent); color: var(--text); padding: 12px 18px; border-radius: 8px; font-size: 0.86rem; z-index: 100; display: none; max-width: 420px; }
+  .toast.show { display: block; animation: slidein 0.2s ease-out; }
+  .toast.err { border-color: var(--red); color: var(--red); }
+  .toast.ok { border-color: var(--green); color: var(--green); }
+  @keyframes slidein { from { transform: translateX(20px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+  .hidden { display: none !important; }
+  .cron-info { font-size: 0.74rem; color: var(--text-dim); }
+  .cron-on { color: var(--green); }
+  .cron-off { color: var(--text-dim); }
+  .mono { font-family: 'JetBrains Mono', monospace; font-size: 0.78rem; }
+</style>
+</head>
+<body data-page="admin">
+<!-- Cabeçalho NEUTRO: a Administração não pertence ao Comercial nem ao Compras — ela
+     administra usuários das duas. Por isso o componente não desenha o menu do Comercial aqui;
+     o seletor de área, ao lado da marca, é o caminho de volta para onde se estava. -->
+<div class="top-bar" data-joga-header data-titulo="Administração"></div>
+<script src="/static/joga-header.js"></script>
+
+<div class="container">
+  <h1>Administração de usuários</h1>
+
+  <div class="panel" style="margin-bottom:16px;">
+    <div class="toolbar">
+      <h2 style="margin:0;">Cobertura de carteira (Gerencial)</h2>
+    </div>
+    <div style="display:flex; gap:20px; flex-wrap:wrap; align-items:flex-end; padding:6px 2px;">
+      <div class="ff" style="max-width:220px;">
+        <label>Limiar de baixa performance (%)
+          <span style="color:var(--text-dim);font-size:0.72rem;font-weight:400;">— corte vermelho + gatilho do alerta</span>
+        </label>
+        <input type="number" id="cfg_limiar" min="0" max="100" step="1" style="width:120px;">
+      </div>
+      <div class="ff" style="max-width:220px;">
+        <label>Janela "em dia" (dias)
+          <span style="color:var(--text-dim);font-size:0.72rem;font-weight:400;">— define coberto</span>
+        </label>
+        <select id="cfg_coberto" style="width:120px;">
+          <option value="30">≤ 30 dias</option>
+          <option value="45">≤ 45 dias</option>
+          <option value="60">≤ 60 dias</option>
+        </select>
+      </div>
+      <button class="btn btn-primary" onclick="salvarConfigCobertura()">Salvar config</button>
+      <span id="cfgMsg" style="font-size:0.8rem;color:var(--text-dim);"></span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="toolbar">
+      <h2 style="margin:0;">Usuários cadastrados</h2>
+      <span class="grow"></span>
+      <button class="btn btn-primary" onclick="abrirNovo()">+ Novo usuário</button>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Nome</th>
+          <th>Email</th>
+          <th>Função</th>
+          <th>Vendedor/Time</th>
+          <th>Telefone</th>
+          <th>Cron envio</th>
+          <th>Ações</th>
+        </tr>
+      </thead>
+      <tbody id="tbodyUsers"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Modal criar/editar -->
+<div class="modal-bg" id="modal">
+  <div class="modal">
+    <h3 id="modalTitulo">Novo usuário</h3>
+    <div class="form-grid">
+      <!-- Acesso por área: define quais campos abaixo fazem sentido. Só aparece quando a
+           instância tem os 2 módulos contratados (com 1 módulo a escolha é redundante). -->
+      <div class="ff full" id="ff_areas" style="display:none;">
+        <label>Acesso ao sistema
+          <span style="color:var(--text-dim);font-size:0.72rem;font-weight:400;">— o que esta pessoa pode abrir</span>
+        </label>
+        <div style="display:flex;gap:18px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;">
+            <input type="checkbox" id="f_area_comercial" style="width:auto;" onchange="atualizarVisibilidadeRoleFields()">
+            Comercial
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;">
+            <input type="checkbox" id="f_area_compras" style="width:auto;" onchange="atualizarVisibilidadeRoleFields()">
+            Gestão de Estoque
+          </label>
+        </div>
+      </div>
+      <div class="ff">
+        <label>Nome</label>
+        <input type="text" id="f_nome" placeholder="Ex: João Silva">
+      </div>
+      <div class="ff">
+        <label>Email</label>
+        <input type="email" id="f_email" placeholder="nome@empresa.com.br">
+      </div>
+      <div class="ff full">
+        <label>Destinatários adicionais (CC)
+          <span style="color:var(--text-dim);font-size:0.72rem;font-weight:400;">— máx 5, recebem cópia do relatório</span>
+        </label>
+        <div id="cc_container" class="cc-chips" onclick="document.getElementById('cc_input').focus()">
+          <input type="email" id="cc_input"
+                 placeholder="email@exemplo.com (Enter ou vírgula pra adicionar)"
+                 onkeydown="ccOnKeydown(event)" onblur="ccFlushInput()">
+        </div>
+      </div>
+      <div class="ff" id="ff_role">
+        <label>Função</label>
+        <select id="f_role" onchange="atualizarVisibilidadeRoleFields()">
+          <option value="vendedor">Vendedor</option>
+          <option value="supervisor">Supervisor</option>
+          <option value="admin">Admin</option>
+          <option value="viewer">Viewer (somente leitura)</option>
+        </select>
+      </div>
+      <div class="ff" id="ff_telefone">
+        <label>Telefone</label>
+        <input type="text" id="f_telefone" placeholder="(11) 91234-5678">
+      </div>
+      <div class="ff" id="ff_codusur">
+        <label>Vendedor (codusur)</label>
+        <input list="dl_vendedores" id="f_codusur" placeholder="Digite nome ou código">
+        <datalist id="dl_vendedores"></datalist>
+      </div>
+      <div class="ff full" id="ff_codsupervisor">
+        <label>Supervisor / Áreas
+          <span style="color:var(--text-dim);font-size:0.72rem;font-weight:400;">— pode selecionar mais de uma área</span>
+        </label>
+        <div id="sup_container" class="cc-chips" onclick="document.getElementById('sup_input').focus()">
+          <input type="text" list="dl_supervisores" id="sup_input"
+                 placeholder="Digite nome ou código (Enter pra adicionar)"
+                 onkeydown="supOnKeydown(event)" onchange="supOnChange()" onblur="supOnChange()">
+        </div>
+        <datalist id="dl_supervisores"></datalist>
+      </div>
+      <div class="ff" id="ff_codcomprador" style="display:none;">
+        <label>Comprador vinculado
+          <span style="color:var(--text-dim);font-size:0.72rem;font-weight:400;">— filtro inicial, não trava</span>
+        </label>
+        <input list="dl_compradores" id="f_codcomprador" placeholder="Digite nome ou matrícula"
+               onchange="pintarMetaDoComprador()" onblur="pintarMetaDoComprador()">
+        <datalist id="dl_compradores"></datalist>
+        <!-- Só leitura: a meta se edita no painel "Metas de margem" lá em cima. A informação
+             aparece aqui porque é onde se pensa nela, mas duas fontes da mesma verdade divergem
+             no primeiro ajuste. -->
+        <div id="ff_meta_margem_info" style="font-size:0.72rem;color:var(--text-dim);margin-top:5px;"></div>
+      </div>
+      <div class="ff full">
+        <label>Senha (deixe vazio pra gerar automática)</label>
+        <input type="text" id="f_senha" placeholder="(opcional — auto-gerada se vazio)">
+      </div>
+      <div class="ff">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+          <input type="checkbox" id="f_cron_enabled" style="width:auto;">
+          Cron ativo (envia relatório por email)
+        </label>
+      </div>
+      <div class="ff">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+          <input type="checkbox" id="f_email_proximo_pedido" style="width:auto;">
+          Incluir "Lista do Dia" (Próximo Pedido) no email
+        </label>
+      </div>
+      <div class="ff">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+               title="Deixa esta pessoa gravar o padrão do ⚙ Parâmetros do módulo Compras — lead time, cobertura alvo, estoque ideal etc. Vale para TODOS os usuários. Sem isto, ela ainda pode simular na própria sessão.">
+          <input type="checkbox" id="f_pode_parametrizar" style="width:auto;">
+          Pode definir a régua oficial de Compras (⚙ Parâmetros)
+        </label>
+      </div>
+      <div class="ff">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+          <input type="checkbox" id="f_email_alerta_cobertura" style="width:auto;">
+          Receber alerta de baixa performance de cobertura
+        </label>
+      </div>
+      <div class="ff">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+          <input type="checkbox" id="f_ativo" checked style="width:auto;">
+          Usuário ativo (pode logar)
+        </label>
+      </div>
+      <div class="ff">
+        <label>Horário de envio</label>
+        <input type="time" id="f_cron_horario" value="08:00">
+      </div>
+      <div class="ff">
+        <label>Frequência</label>
+        <select id="f_cron_frequencia">
+          <option value="diaria">Diária</option>
+          <option value="semanal_seg">Semanal (segunda)</option>
+          <option value="semanal_sex">Semanal (sexta)</option>
+        </select>
+      </div>
+      <div class="ff full" id="ff_segmentos">
+        <label>Segmentos RFM (opcional)
+          <span style="color:var(--text-dim);font-size:0.72rem;font-weight:400;">— deixe vazio pra receber a carteira completa</span>
+        </label>
+        <div class="chips" id="modal_chips_segmento" style="padding:8px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;">
+          <span class="chip g-champions"          data-val="champions"          onclick="toggleModalChip('champions', this)">Campeões</span>
+          <span class="chip g-loyal"              data-val="loyal"              onclick="toggleModalChip('loyal', this)">Fiéis</span>
+          <span class="chip g-cant_lose"          data-val="cant_lose"          onclick="toggleModalChip('cant_lose', this)">Não Perder</span>
+          <span class="chip g-at_risk"            data-val="at_risk"            onclick="toggleModalChip('at_risk', this)">Em Risco</span>
+          <span class="chip g-potential_loyalist" data-val="potential_loyalist" onclick="toggleModalChip('potential_loyalist', this)">Promissores</span>
+          <span class="chip g-new"                data-val="new"                onclick="toggleModalChip('new', this)">Novos</span>
+          <span class="chip g-hibernating"        data-val="hibernating"        onclick="toggleModalChip('hibernating', this)">Inativos</span>
+          <span class="chip g-lost"               data-val="lost"               onclick="toggleModalChip('lost', this)">Perdidos</span>
+        </div>
+        <span id="seg_hint" style="color:var(--text-dim);font-size:0.72rem;margin-top:4px;display:block;">Nenhum selecionado — receberá a carteira completa</span>
+      </div>
+      <!-- Relatórios de Compras: reusam o horário/frequência do cron acima, então não têm
+           agendamento próprio. Só aparece se a pessoa tiver a área Compras. -->
+      <div class="ff full" id="ff_relatorios_estoque" style="display:none;">
+        <label>Relatórios de Gestão de Estoque por email
+          <span style="color:var(--text-dim);font-size:0.72rem;font-weight:400;">— usam o horário e a frequência acima</span>
+        </label>
+        <div id="rel_estoque_box" style="padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;max-height:190px;overflow-y:auto;">
+          <span style="color:var(--text-dim);font-size:0.75rem;">Carregando…</span>
+        </div>
+        <span id="rel_estoque_hint" style="color:var(--text-dim);font-size:0.72rem;margin-top:4px;display:block;">Nenhum selecionado — não recebe relatório de Gestão de Estoque</span>
+      </div>
+    </div>
+    <div class="modal-acoes">
+      <button class="btn" onclick="fecharModal()">Cancelar</button>
+      <button class="btn btn-primary" id="btnSalvar" onclick="salvar()">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+let _users = [];
+let _vendedoresMap = {};
+let _supervisoresMap = {};
+
+// Mapa de tradução pt-BR pros segmentos RFM (usado no tooltip da tabela)
+const NOME_SEG = {
+  champions: 'Campeões', loyal: 'Fiéis', cant_lose: 'Não Perder',
+  at_risk: 'Em Risco', potential_loyalist: 'Promissores',
+  new: 'Novos', hibernating: 'Inativos', lost: 'Perdidos',
+};
+function traduzirSegmentos(csv) {
+  return (csv || '').split(',').map(s => NOME_SEG[s.trim()] || s.trim()).filter(Boolean).join(', ');
+}
+let _editandoId = null;
+let _ccList = [];  // Patch J: destinatários adicionais (CC) do modal
+let _supervisoresList = [];  // supervisor multi-área: lista de codsupervisores (int)
+
+// ── Chips de áreas do supervisor (multi-seleção) ──
+function supRender() {
+  const cont = document.getElementById('sup_container');
+  if (!cont) return;
+  cont.querySelectorAll('.cc-chip').forEach(c => c.remove());
+  const input = document.getElementById('sup_input');
+  _supervisoresList.forEach((cs, i) => {
+    const chip = document.createElement('span');
+    chip.className = 'cc-chip';
+    chip.innerHTML = `${nomeSupervisor(cs)} <span class="x" onclick="supRemove(${i})">×</span>`;
+    cont.insertBefore(chip, input);
+  });
+  input.placeholder = _supervisoresList.length ? 'adicionar mais...' : 'Digite nome ou código (Enter pra adicionar)';
+}
+function supAdd(valor) {
+  const cod = extrairCodigo(valor);
+  if (!cod) return;
+  const c = parseInt(cod, 10);
+  if (_supervisoresList.includes(c)) return;
+  _supervisoresList.push(c);
+  supRender();
+}
+function supRemove(i) { _supervisoresList.splice(i, 1); supRender(); }
+function supOnKeydown(ev) {
+  if (ev.key === 'Enter' || ev.key === ',' || ev.key === ';') {
+    ev.preventDefault();
+    supAdd(ev.target.value);
+    ev.target.value = '';
+  } else if (ev.key === 'Backspace' && !ev.target.value && _supervisoresList.length) {
+    supRemove(_supervisoresList.length - 1);
+  }
+}
+function supOnChange() {
+  const inp = document.getElementById('sup_input');
+  if (inp && inp.value.trim()) { supAdd(inp.value); inp.value = ''; }
+}
+
+const _EMAIL_RE_JS = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+function ccRender() {
+  const cont = document.getElementById('cc_container');
+  if (!cont) return;
+  cont.querySelectorAll('.cc-chip').forEach(c => c.remove());
+  const input = document.getElementById('cc_input');
+  _ccList.forEach((email, i) => {
+    const chip = document.createElement('span');
+    chip.className = 'cc-chip';
+    chip.innerHTML = `${email} <span class="x" onclick="ccRemove(${i})">×</span>`;
+    cont.insertBefore(chip, input);
+  });
+  input.style.display = _ccList.length >= 5 ? 'none' : '';
+  input.placeholder = _ccList.length === 0
+    ? 'email@exemplo.com (Enter ou vírgula pra adicionar)'
+    : 'adicionar mais...';
+}
+
+function ccAdd(email) {
+  const e = (email || '').trim().toLowerCase();
+  if (!e) return;
+  if (!_EMAIL_RE_JS.test(e)) {
+    toast('Email inválido: ' + email, 'err');
+    return;
+  }
+  if (_ccList.includes(e)) return;
+  if (_ccList.length >= 5) { toast('Máximo 5 destinatários adicionais', 'err'); return; }
+  const principal = (document.getElementById('f_email').value || '').trim().toLowerCase();
+  if (e === principal) { toast('Esse já é o email principal', 'err'); return; }
+  _ccList.push(e);
+  ccRender();
+}
+
+function ccRemove(i) {
+  _ccList.splice(i, 1);
+  ccRender();
+}
+
+function ccOnKeydown(ev) {
+  if (ev.key === 'Enter' || ev.key === ',' || ev.key === ';') {
+    ev.preventDefault();
+    ccAdd(ev.target.value);
+    ev.target.value = '';
+  } else if (ev.key === 'Backspace' && !ev.target.value && _ccList.length) {
+    ccRemove(_ccList.length - 1);
+  }
+}
+
+function ccFlushInput() {
+  const inp = document.getElementById('cc_input');
+  if (inp && inp.value.trim()) { ccAdd(inp.value); inp.value = ''; }
+}
+
+// Patch K — chips de segmento RFM no modal
+let _modalSegmentosRfm = [];
+
+function toggleModalChip(segmento, el) {
+  el.classList.toggle('active');
+  const idx = _modalSegmentosRfm.indexOf(segmento);
+  if (idx >= 0) _modalSegmentosRfm.splice(idx, 1);
+  else _modalSegmentosRfm.push(segmento);
+  atualizarSegHint();
+}
+
+function atualizarSegHint() {
+  const hint = document.getElementById('seg_hint');
+  if (!hint) return;
+  if (_modalSegmentosRfm.length === 0) {
+    hint.textContent = 'Nenhum selecionado — receberá a carteira completa';
+    hint.style.color = 'var(--text-dim)';
+  } else {
+    hint.textContent = `${_modalSegmentosRfm.length} segmento(s) selecionado(s) — apenas esses serão enviados`;
+    hint.style.color = 'var(--accent)';
+  }
+}
+
+function carregarSegmentosNoModal(csv) {
+  const lista = (csv || '').split(',').map(s => s.trim()).filter(Boolean);
+  _modalSegmentosRfm = lista;
+  document.querySelectorAll('#modal_chips_segmento .chip').forEach(chip => {
+    chip.classList.toggle('active', lista.includes(chip.dataset.val));
+  });
+  atualizarSegHint();
+}
+
+function toast(msg, tipo) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show ' + (tipo || 'ok');
+  setTimeout(() => t.className = 'toast', 4500);
+}
+
+async function loadMe() {
+  try {
+    const j = await fetchJSON('/api/me');
+    document.getElementById('userInfo').textContent = `${j.nome} · ${j.role}`;
+  } catch (e) {}
+}
+
+async function loadMaps() {
+  try {
+    const v = await fetchJSON('/api/_internal/vendedores-map');
+    _vendedoresMap = v.vendedores || {};
+    const s = await fetchJSON('/api/_internal/supervisores-map');
+    _supervisoresMap = s.supervisores || {};
+    // Mesma régua da tela /carteira: só supervisores que têm CLIENTE na carteira
+    // (times_ativos). Some códigos "fantasma" do PCSUPERV sem carteira por trás
+    // — ex.: TELEMARKETING 12, que tem vendedor mas nenhum cliente mapeado.
+    let _supsAtivos = null;  // null = falhou → não filtra (fallback seguro: mostra tudo)
+    try {
+      const a = await fetchJSON('/api/_internal/supervisores-ativos');
+      _supsAtivos = new Set((a.ativos || []).map(String));
+    } catch (e) { console.warn('supervisores-ativos:', e); }
+    // Popula datalists
+    const dlV = document.getElementById('dl_vendedores');
+    dlV.innerHTML = Object.entries(_vendedoresMap)
+      .sort((a, b) => (a[1].nome || '').localeCompare(b[1].nome || ''))
+      .map(([cu, v]) => `<option value="${v.nome} (${cu})">`).join('');
+    const dlS = document.getElementById('dl_supervisores');
+    dlS.innerHTML = Object.entries(_supervisoresMap)
+      .filter(([cs]) => !_supsAtivos || _supsAtivos.has(cs))
+      .sort((a, b) => (a[1].nome || '').localeCompare(b[1].nome || ''))
+      .map(([cs, s]) => `<option value="${s.nome} (${cs})">`).join('');
+  } catch (e) { console.warn('maps:', e); }
+}
+
+async function loadUsers() {
+  try {
+    const j = await fetchJSON('/api/admin/users');
+    _users = j.users || [];
+    renderTabela();
+  } catch (e) {
+    toast('Falha ao carregar usuários: ' + (e.message || e), 'err');
+  }
+}
+
+function nomeVendedor(cu) {
+  if (!cu) return '—';
+  const v = _vendedoresMap[String(cu)];
+  return v ? `${v.nome} (${cu})` : `RCA ${cu}`;
+}
+function nomeSupervisor(cs) {
+  if (!cs) return '—';
+  const s = _supervisoresMap[String(cs)];
+  return s ? `${s.nome} (${cs})` : `Sup ${cs}`;
+}
+
+function renderTabela() {
+  const tbody = document.getElementById('tbodyUsers');
+  tbody.innerHTML = _users.map(u => {
+    const vendedorTime = u.role === 'vendedor'
+      ? nomeVendedor(u.codusur)
+      : (u.role === 'supervisor'
+          ? ((u.codsupervisores && u.codsupervisores.length)
+              ? u.codsupervisores.map(nomeSupervisor).join(', ')
+              : nomeSupervisor(u.codsupervisor))
+          : '—');
+    const cron = u.cron_enabled
+      ? `<span class="cron-on">${u.cron_horario || ''} · ${u.cron_frequencia || ''}</span>`
+      : `<span class="cron-off">desligado</span>`;
+    const inativoTag = !u.ativo ? ' <span class="badge b-inativo">INATIVO</span>' : '';
+    const ccBadge = (u.email_cc && u.email_cc.length)
+      ? `<br><span style="color:var(--text-dim);font-size:0.68rem;" title="${u.email_cc.join(', ')}">+${u.email_cc.length} CC</span>`
+      : '';
+    const segBadge = (u.segmentos_rfm && u.segmentos_rfm.trim())
+      ? `<br><span style="color:var(--accent);font-size:0.66rem;" title="Filtrado por: ${traduzirSegmentos(u.segmentos_rfm)}">▣ ${u.segmentos_rfm.split(',').length} segmento(s)</span>`
+      : '';
+    return `
+      <tr>
+        <td>${u.nome}${inativoTag}</td>
+        <td class="mono">${u.email}${ccBadge}${segBadge}</td>
+        <td><span class="badge b-${u.role}">${u.role.toUpperCase()}</span></td>
+        <td>${vendedorTime}</td>
+        <td class="mono">${u.telefone || '—'}</td>
+        <td class="cron-info">${cron}</td>
+        <td>
+          <button class="btn" onclick="abrirEdicao(${u.id})">Editar</button>
+          <button class="btn btn-success" onclick="enviarRelatorio(${u.id})" title="Enviar relatório de carteira (Comercial) por email agora">📧 Enviar</button>
+          ${(u.relatorios_estoque || []).length
+              ? `<button class="btn btn-success" onclick="enviarRelatorioCompras(${u.id})" title="Enviar os relatórios de Gestão de Estoque marcados">📦 Estoque</button>`
+              : ''}
+          ${u.bloqueado
+              ? `<button class="btn btn-danger" onclick="desbloquear(${u.id})" title="Conta bloqueada por tentativas de login — liberar agora">🔒 Desbloquear</button>`
+              : ''}
+          ${u.ativo ? `<button class="btn btn-danger" onclick="desativar(${u.id})">Desativar</button>` : ''}
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+function extrairCodigo(valor) {
+  if (!valor) return '';
+  const m = String(valor).match(/\((\d+)\)\s*$/);
+  if (m) return m[1];
+  if (/^\d+$/.test(String(valor).trim())) return String(valor).trim();
+  return '';
+}
+
+function atualizarVisibilidadeRoleFields() {
+  // "Função" e seus campos governam o RBAC do COMERCIAL — não fazem sentido para quem só
+  // acessa Compras. Some tudo em bloco em vez de deixar campo morto na tela.
+  const temComercial = document.getElementById('f_area_comercial').checked;
+  const temCompras   = document.getElementById('f_area_compras').checked;
+
+  const mostrar = (id, ok) => { const el = document.getElementById(id); if (el) el.style.display = ok ? '' : 'none'; };
+
+  // ⚠️ Esconder NÃO é limpar. Com o Comercial desmarcado o select some, mas continuava com
+  // "vendedor" (a 1ª opção), e o formulário mandava role=vendedor com codusur vazio — o
+  // servidor recusava com "Vendedor exige codusur", falando de um papel que o usuário nunca
+  // escolheu, num campo que não estava na tela. Foi o que impediu o PRIMEIRO acesso só-Compras
+  // (produção, 08/2026).
+  // Só `vendedor` e `supervisor` são neutralizados: eles EXIGEM campo do Comercial. `admin` e
+  // `viewer` ficam como estão — admin com acesso só a Compras é legítimo, porque a
+  // Administração é área neutra (ver README).
+  const selRole = document.getElementById('f_role');
+  if (!temComercial && (selRole.value === 'vendedor' || selRole.value === 'supervisor')) {
+    selRole.value = 'viewer';
+  }
+  const roleEfetivo = selRole.value;   // relê: a linha acima pode ter trocado o papel
+
+  mostrar('ff_role', temComercial);
+  mostrar('ff_codusur',       temComercial && roleEfetivo === 'vendedor');
+  mostrar('ff_codsupervisor', temComercial && roleEfetivo === 'supervisor');
+  mostrar('ff_segmentos',     temComercial);
+
+  mostrar('ff_codcomprador',       temCompras);
+  mostrar('ff_relatorios_estoque', temCompras);
+}
+
+// ── Fusão: acesso por área, comprador vinculado e relatórios de Compras ──
+let _relEstoqueSel = [];      // views marcadas no modal
+let _catalogoRel = [];        // catálogo vindo do backend (fonte única: estoque/relatorios.py)
+let _compradoresMap = {};     // {matricula: nome}
+let _modulos = ['comercial', 'compras'];
+
+function areasDoModal() {
+  const a = [];
+  if (document.getElementById('f_area_comercial').checked) a.push('comercial');
+  if (document.getElementById('f_area_compras').checked) a.push('compras');
+  return a;
+}
+
+function setAreasNoModal(areas) {
+  const lista = Array.isArray(areas) && areas.length ? areas : ['comercial'];
+  document.getElementById('f_area_comercial').checked = lista.includes('comercial');
+  document.getElementById('f_area_compras').checked = lista.includes('compras');
+  // Com 1 módulo contratado não há escolha a fazer: esconde o bloco e força a área daquele módulo.
+  const bloco = document.getElementById('ff_areas');
+  if (_modulos.length > 1) {
+    bloco.style.display = '';
+  } else {
+    bloco.style.display = 'none';
+    document.getElementById('f_area_comercial').checked = _modulos.includes('comercial');
+    document.getElementById('f_area_compras').checked = _modulos.includes('compras');
+  }
+}
+
+function pintarRelatoriosEstoque() {
+  const box = document.getElementById('rel_estoque_box');
+  if (!_catalogoRel.length) { box.innerHTML = '<span style="color:var(--text-dim);font-size:0.75rem;">Catálogo indisponível</span>'; return; }
+  const grupos = {};
+  _catalogoRel.forEach(r => { (grupos[r.grupo] = grupos[r.grupo] || []).push(r); });
+  box.innerHTML = Object.entries(grupos).map(([g, itens]) => `
+    <div style="margin-bottom:8px;">
+      <div style="color:var(--text-dim);font-size:0.68rem;text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px;">${g}</div>
+      ${itens.map(r => `
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:0.8rem;padding:2px 0;">
+          <input type="checkbox" style="width:auto;" value="${r.view}"
+                 ${_relEstoqueSel.includes(r.view) ? 'checked' : ''} onchange="toggleRelEstoque(this)">
+          ${r.rotulo}
+        </label>`).join('')}
+    </div>`).join('');
+  atualizarHintRelEstoque();
+}
+
+function toggleRelEstoque(el) {
+  const v = el.value;
+  if (el.checked) { if (!_relEstoqueSel.includes(v)) _relEstoqueSel.push(v); }
+  else { _relEstoqueSel = _relEstoqueSel.filter(x => x !== v); }
+  atualizarHintRelEstoque();
+}
+
+function atualizarHintRelEstoque() {
+  const h = document.getElementById('rel_estoque_hint');
+  h.textContent = _relEstoqueSel.length
+    ? `${_relEstoqueSel.length} relatório(s) — enviados no horário/frequência do cron acima`
+    : 'Nenhum selecionado — não recebe relatório de Gestão de Estoque';
+}
+
+function nomeComprador(cod) {
+  if (cod === null || cod === undefined || cod === '') return '';
+  const n = _compradoresMap[String(cod)];
+  return n ? `${n} (${cod})` : String(cod);
+}
+
+async function carregarApoioFusao() {
+  try {
+    const me = await (await fetch('/api/me', {credentials: 'same-origin'})).json();
+    if (me && me.ok && Array.isArray(me.modulos) && me.modulos.length) _modulos = me.modulos;
+  } catch (e) { /* mantém o default de 2 módulos */ }
+}
+
+function abrirNovo() {
+  _editandoId = null;
+  document.getElementById('modalTitulo').textContent = 'Novo usuário';
+  document.getElementById('f_nome').value = '';
+  document.getElementById('f_email').value = '';
+  document.getElementById('f_role').value = 'vendedor';
+  document.getElementById('f_telefone').value = '';
+  document.getElementById('f_codusur').value = '';
+  document.getElementById('f_senha').value = '';
+  document.getElementById('f_cron_enabled').checked = false;
+  document.getElementById('f_email_proximo_pedido').checked = false;
+  document.getElementById('f_pode_parametrizar').checked = false;
+  document.getElementById('f_email_alerta_cobertura').checked = false;
+  document.getElementById('f_ativo').checked = true;
+  document.getElementById('f_cron_horario').value = '08:00';
+  document.getElementById('f_cron_frequencia').value = 'diaria';
+  _ccList = [];
+  document.getElementById('cc_input').value = '';
+  ccRender();
+  _supervisoresList = [];
+  document.getElementById('sup_input').value = '';
+  supRender();
+  carregarSegmentosNoModal('');
+  // Novo usuário nasce só com Comercial — mesmo default da coluna no banco: acesso a Compras
+  // é sempre uma decisão explícita do admin, nunca herdada.
+  setAreasNoModal(['comercial']);
+  document.getElementById('f_codcomprador').value = '';
+  _relEstoqueSel = [];
+  pintarRelatoriosEstoque();
+  atualizarVisibilidadeRoleFields();
+  document.getElementById('modal').classList.add('show');
+}
+
+function abrirEdicao(id) {
+  const u = _users.find(x => x.id === id);
+  if (!u) return;
+  _editandoId = id;
+  document.getElementById('modalTitulo').textContent = 'Editar usuário';
+  document.getElementById('f_nome').value = u.nome || '';
+  document.getElementById('f_email').value = u.email || '';
+  document.getElementById('f_role').value = u.role || 'viewer';
+  document.getElementById('f_telefone').value = u.telefone || '';
+  document.getElementById('f_codusur').value = u.codusur ? nomeVendedor(u.codusur) : '';
+  document.getElementById('f_senha').value = '';
+  document.getElementById('f_cron_enabled').checked = !!u.cron_enabled;
+  document.getElementById('f_email_proximo_pedido').checked = !!u.email_proximo_pedido;
+  document.getElementById('f_pode_parametrizar').checked = !!u.pode_parametrizar;
+  document.getElementById('f_email_alerta_cobertura').checked = !!u.email_alerta_cobertura;
+  document.getElementById('f_ativo').checked = !!u.ativo;
+  document.getElementById('f_cron_horario').value = (u.cron_horario || '08:00').substring(0, 5);
+  document.getElementById('f_cron_frequencia').value = u.cron_frequencia || 'diaria';
+  _ccList = Array.isArray(u.email_cc) ? [...u.email_cc] : [];
+  document.getElementById('cc_input').value = '';
+  ccRender();
+  _supervisoresList = (Array.isArray(u.codsupervisores) && u.codsupervisores.length)
+    ? u.codsupervisores.map(Number)
+    : (u.codsupervisor ? [Number(u.codsupervisor)] : []);
+  document.getElementById('sup_input').value = '';
+  supRender();
+  carregarSegmentosNoModal(u.segmentos_rfm || '');
+  setAreasNoModal(u.areas);
+  document.getElementById('f_codcomprador').value = nomeComprador(u.codcomprador);
+  _relEstoqueSel = Array.isArray(u.relatorios_estoque) ? [...u.relatorios_estoque] : [];
+  pintarRelatoriosEstoque();
+  atualizarVisibilidadeRoleFields();
+  document.getElementById('modal').classList.add('show');
+}
+
+function fecharModal() {
+  document.getElementById('modal').classList.remove('show');
+  _editandoId = null;
+}
+
+async function salvar() {
+  const btn = document.getElementById('btnSalvar');
+  btn.disabled = true; btn.textContent = 'Salvando...';
+  try {
+    const role = document.getElementById('f_role').value;
+    const codusur = role === 'vendedor' ? extrairCodigo(document.getElementById('f_codusur').value) : '';
+
+    // Patch J — confirma email do CC que tá digitado mas não foi "enterado"
+    ccFlushInput();
+    // Supervisor multi-área — confirma área digitada mas não "enterada"
+    supOnChange();
+    const codsupervisores = role === 'supervisor' ? _supervisoresList.slice() : [];
+
+    const areas = areasDoModal();
+    const temCompras = areas.includes('compras');
+    if (!areas.length) throw new Error('Marque ao menos uma área de acesso');
+
+    const body = {
+      nome: document.getElementById('f_nome').value.trim(),
+      email: document.getElementById('f_email').value.trim(),
+      role,
+      codusur: codusur ? parseInt(codusur, 10) : null,
+      codsupervisores,
+      telefone: document.getElementById('f_telefone').value.trim(),
+      cron_enabled: document.getElementById('f_cron_enabled').checked,
+      email_proximo_pedido: document.getElementById('f_email_proximo_pedido').checked,
+      pode_parametrizar: document.getElementById('f_pode_parametrizar').checked,
+      email_alerta_cobertura: document.getElementById('f_email_alerta_cobertura').checked,
+      ativo: document.getElementById('f_ativo').checked,
+      cron_horario: document.getElementById('f_cron_horario').value,
+      cron_frequencia: document.getElementById('f_cron_frequencia').value,
+      email_cc: _ccList,
+      segmentos_rfm: _modalSegmentosRfm.join(','),
+      areas,
+      // Só manda o que a área comporta: sem Compras, limpa vínculo e relatórios em vez de
+      // deixar resíduo no banco de uma configuração que a pessoa não pode mais usar.
+      codcomprador: temCompras ? (extrairCodigo(document.getElementById('f_codcomprador').value) || null) : null,
+      relatorios_estoque: temCompras ? _relEstoqueSel.slice() : [],
+    };
+    const senha = document.getElementById('f_senha').value.trim();
+    if (senha) body.senha = senha;
+
+    const url = _editandoId ? `/api/admin/users/${_editandoId}` : '/api/admin/users';
+    const method = _editandoId ? 'PUT' : 'POST';
+    const r = await fetch(url, {
+      method, credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Erro');
+
+    if (j.senha_gerada) {
+      toast(`Usuário criado. Senha inicial: ${j.senha_gerada} (copie e envie ao usuário)`, 'ok');
+    } else {
+      toast('Salvo com sucesso', 'ok');
+    }
+    fecharModal();
+    await loadUsers();
+  } catch (e) {
+    toast('Erro: ' + (e.message || e), 'err');
+  } finally {
+    btn.disabled = false; btn.textContent = 'Salvar';
+  }
+}
+
+async function desativar(id) {
+  if (!confirm('Desativar este usuário? Ele não poderá mais fazer login.')) return;
+  try {
+    const r = await fetch(`/api/admin/users/${id}`, { method: 'DELETE', credentials: 'same-origin' });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Erro');
+    toast('Usuário desativado', 'ok');
+    await loadUsers();
+  } catch (e) {
+    toast('Erro: ' + (e.message || e), 'err');
+  }
+}
+
+async function enviarRelatorio(id) {
+  const u = _users.find(x => x.id === id);
+  if (!u) return;
+  if (!confirm(`Enviar relatório agora pra ${u.nome} (${u.email})?`)) return;
+  toast('Enviando...', 'ok');
+  try {
+    const r = await fetch(`/api/admin/enviar-relatorio/${id}`, { method: 'POST', credentials: 'same-origin' });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Erro');
+    toast(`✓ Enviado! ${j.clientes_no_anexo || 0} clientes · ${j.anexos_kb || 0}KB · id=${j.message_id || '—'}`, 'ok');
+  } catch (e) {
+    toast('Erro ao enviar: ' + (e.message || e), 'err');
+  }
+}
+
+async function desbloquear(id) {
+  const u = _users.find(x => x.id === id);
+  if (!u) return;
+  if (!confirm(`Liberar o acesso de ${u.nome} agora? (o bloqueio expiraria sozinho)`)) return;
+  try {
+    const r = await fetch(`/api/admin/users/${id}/desbloquear`, { method: 'POST', credentials: 'same-origin' });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Erro');
+    toast('✓ Conta liberada', 'ok');
+    await loadUsers();
+  } catch (e) {
+    toast('Erro: ' + (e.message || e), 'err');
+  }
+}
+
+async function enviarRelatorioCompras(id) {
+  const u = _users.find(x => x.id === id);
+  if (!u) return;
+  const n = (u.relatorios_estoque || []).length;
+  if (!n) { toast('Esse usuário não tem relatório de Compras marcado', 'err'); return; }
+  if (!confirm(`Enviar ${n} relatório(s) de Compras agora pra ${u.nome} (${u.email})?`)) return;
+  toast('Gerando relatórios de Compras...', 'ok');
+  try {
+    const r = await fetch(`/api/admin/enviar-relatorio/${id}?tipo=compras`, { method: 'POST', credentials: 'same-origin' });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Erro');
+    if (j.skipped) { toast('Nada enviado: ' + j.skipped, 'err'); return; }
+    const falhas = (j.falhas && j.falhas.length) ? ` · ${j.falhas.length} falharam` : '';
+    toast(`✓ Enviado! ${j.relatorios} relatório(s) · ${j.anexos} anexos · ${j.anexos_kb || 0}KB${falhas}`, 'ok');
+  } catch (e) {
+    toast('Erro ao enviar: ' + (e.message || e), 'err');
+  }
+}
+
+async function loadConfigCobertura() {
+  try {
+    const r = await fetch('/api/admin/config/cobertura', { credentials: 'same-origin' });
+    const d = await r.json();
+    if (d.ok) {
+      document.getElementById('cfg_limiar').value = d.limiar_pct;
+      document.getElementById('cfg_coberto').value = String(d.coberto_dias);
+    }
+  } catch (e) {}
+}
+
+async function salvarConfigCobertura() {
+  const msg = document.getElementById('cfgMsg');
+  msg.textContent = 'Salvando...';
+  try {
+    const body = {
+      limiar_pct: parseFloat(document.getElementById('cfg_limiar').value),
+      coberto_dias: parseInt(document.getElementById('cfg_coberto').value, 10),
+    };
+    const r = await fetch('/api/admin/config/cobertura', {
+      method: 'PUT', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    if (d.ok) { msg.textContent = '✓ Salvo. Limiar ' + d.limiar_pct + '% · coberto ≤' + d.coberto_dias + 'd'; }
+    else { msg.textContent = '✗ ' + (d.error || 'erro'); }
+  } catch (e) { msg.textContent = '✗ ' + (e.message || e); }
+}
+
+// Metas de margem são do módulo Compras, que não existe nesta plataforma.
+let _metasVigentes = {};
+
+function pintarMetaDoComprador() {
+  const el = document.getElementById('ff_meta_margem_info');
+  if (!el) return;
+  const cod = extrairCodigo((document.getElementById('f_codcomprador') || {}).value || '');
+  if (!cod) { el.textContent = ''; return; }
+  const v = _metasVigentes[String(cod)];
+  el.innerHTML = v
+    ? `Meta de margem: <b>${Number(v.margem_meta).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</b>
+       · definida em ${String(v.mes).padStart(2, '0')}/${v.ano}`
+    : 'Meta de margem: <b>— não definida</b> (defina no painel “Metas de margem”, no topo desta página)';
+}
+
+(async () => {
+  await loadMe();
+  await loadMaps();
+  await carregarApoioFusao();   // módulos ativos, catálogo de relatórios e compradores
+  await loadUsers();
+  await loadConfigCobertura();
+})();
+</script>
+</body>
+</html>

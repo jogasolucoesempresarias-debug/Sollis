@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0"></script>
+<script src="/static/fetch-resiliente.js"></script>
+<link rel="stylesheet" href="/static/tooltips.css">
+<script defer src="/static/tooltips.js"></script>
+<link rel="stylesheet" href="/static/drill-cliente.css">
+<script defer src="/static/drill-cliente.js"></script>
+<script defer src="/static/plano-cliente.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<script src="/static/chart-tema.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'DM Sans', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+  }
+  body::before {
+    content:''; position: fixed; inset: 0; opacity: 0.03;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    pointer-events: none; z-index: 9999;
+  }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+  .dashboard { padding: 24px; max-width: 1600px; margin: 0 auto; animation: fadeUp 0.4s ease; }
+  .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; flex-wrap: wrap; gap: 16px; }
+  .top-bar .brand { display: flex; align-items: center; gap: 12px; }
+  .top-bar .brand .mark {
+    width: 36px; height: 36px; border-radius: 8px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; color: var(--sobre-accent); font-size: 1.05rem;
+  }
+  .top-bar h1 {
+    font-size: 1.3rem; font-weight: 700;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .meta { font-size: 0.74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+  .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn-sm {
+    padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border);
+    color: var(--text); font-family: 'DM Sans', sans-serif; font-weight: 500;
+    font-size: 0.78rem; border-radius: 7px; cursor: pointer; transition: all 0.15s;
+    text-decoration: none; display: inline-block;
+  }
+  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .btn-sm.active { border-color: var(--accent); color: var(--accent); }
+
+  /* KPI grids */
+  .kpi-grid {
+    display: grid; gap: 14px; margin-bottom: 16px;
+    grid-template-columns: repeat(4, 1fr);
+  }
+  @media (max-width: 1100px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 600px)  { .kpi-grid { grid-template-columns: 1fr; } }
+  .kpi-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px 18px; position: relative; overflow: hidden;
+  }
+  .kpi-card::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+    border-radius: 12px 12px 0 0;
+  }
+  .row-prim .kpi-card:nth-child(1)::before { background: var(--accent); }
+  .row-prim .kpi-card:nth-child(2)::before { background: var(--green); }
+  .row-prim .kpi-card:nth-child(3)::before { background: var(--accent2); }
+  .row-prim .kpi-card:nth-child(4)::before { background: var(--orange); }
+  .row-sec .kpi-card::before { background: var(--border); }
+  .kpi-card .label { font-size: 0.66rem; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
+  .kpi-card .value { font-size: 1.5rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+  .kpi-card .yoy { font-size: 0.74rem; margin-top: 6px; font-weight: 500; }
+  .kpi-card .yoy.up { color: var(--green); }
+  .kpi-card .yoy.down { color: var(--red); }
+
+  /* Charts grid */
+  .charts-grid {
+    display: grid; gap: 14px; margin-top: 8px;
+    grid-template-columns: repeat(2, 1fr);
+  }
+  @media (max-width: 1100px) { .charts-grid { grid-template-columns: 1fr; } }
+  .chart-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px 18px;
+  }
+  .chart-card h3 {
+    font-size: 0.82rem; font-weight: 600; color: var(--text-dim);
+    text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 10px;
+  }
+  .chart-wrap { position: relative; height: 280px; }
+
+  /* Tabela */
+  .table-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; margin-top: 14px; overflow: hidden;
+  }
+  .table-card h3 {
+    padding: 16px 18px 8px;
+    font-size: 0.82rem; font-weight: 600; color: var(--text-dim);
+    text-transform: uppercase; letter-spacing: 0.05em;
+  }
+  /* Duas tabelas Top 10 lado a lado */
+  .tables-2col { display: grid; gap: 14px; margin-top: 14px; grid-template-columns: repeat(2, 1fr); }
+  .tables-2col .table-card { margin-top: 0; }
+  @media (max-width: 1100px) { .tables-2col { grid-template-columns: 1fr; } }
+  .table-scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+  thead th {
+    background: var(--surface2); padding: 9px 14px; text-align: left;
+    font-weight: 600; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--text-dim); border-bottom: 1px solid var(--border); cursor: pointer; user-select: none;
+  }
+  thead th:hover { color: var(--accent); }
+  thead th.num { text-align: right; }
+  tbody tr:hover { background: rgba(var(--accent-rgb), 0.04); cursor: pointer; }
+  td { padding: 9px 14px; border-bottom: 1px solid var(--border); }
+  td.num { text-align: right; font-family: 'JetBrains Mono', monospace; }
+  .badge { padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; background: var(--surface2); }
+
+  /* Loading + estados */
+  .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 60vh; gap: 14px; }
+  .spinner { width: 36px; height: 36px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .banner-aviso {
+    background: rgba(var(--yellow-rgb), 0.1); border: 1px solid rgba(var(--yellow-rgb), 0.3);
+    color: var(--yellow); padding: 10px 14px; border-radius: 8px;
+    margin-bottom: 14px; font-size: 0.85rem;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .banner-aviso button {
+    background: var(--yellow); color: var(--sobre-accent); border: none; padding: 5px 12px;
+    border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.78rem;
+  }
+  /* Barra de filtro */
+  .filter-bar {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 14px 16px; margin-bottom: 16px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .filter-bar .fb-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .filter-bar label { font-size: 0.66rem; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; }
+  .filter-bar input {
+    background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+    padding: 7px 12px; border-radius: 7px; font-family: 'DM Sans', sans-serif;
+    font-size: 0.82rem; min-width: 280px;
+  }
+  .filter-bar input:focus { outline: none; border-color: var(--accent); }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--surface2); border: 1px solid var(--accent); color: var(--accent);
+    padding: 4px 6px 4px 10px; border-radius: 16px; font-size: 0.76rem; font-weight: 500;
+  }
+  .chip button { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 2px; }
+  .chip button:hover { color: var(--red); }
+  .chips-empty { font-size: 0.78rem; color: var(--text-dim); font-style: italic; }
+
+  /* Painel lateral (drill departamento → clientes) */
+  .side-panel { position: fixed; top: 0; right: 0; bottom: 0; width: 480px; max-width: 90vw; background: var(--surface); border-left: 1px solid var(--border); transform: translateX(100%); transition: transform 0.25s; box-shadow: -10px 0 30px rgba(var(--sombra-rgb), 0.4); z-index: 1000; display: flex; flex-direction: column; }
+  .side-panel.open { transform: translateX(0); }
+  .side-head { padding: 16px 18px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+  .side-head h2 { font-size: 1rem; font-weight: 700; }
+  .side-head button { background: none; border: none; color: var(--text-dim); font-size: 1.3rem; cursor: pointer; }
+  .side-body { flex: 1; overflow-y: auto; padding: 18px; }
+  .backdrop { position: fixed; inset: 0; background: rgba(var(--bg-rgb), 0.6); z-index: 999; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  .backdrop.show { opacity: 1; pointer-events: auto; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body data-page="index">
+
+<div id="loading" class="loading-screen">
+  <img src="/static/joga-loader.svg" alt="JOGA" width="78" height="78" style="object-fit: contain;">
+  <div style="color: var(--text-dim); font-size: 0.85rem;">Carregando dashboard...</div>
+  <div id="loading-hint" style="display:none; color: var(--text-dim); font-size: 0.75rem; margin-top: 12px; max-width: 320px; text-align: center; opacity: 0.7;">1º acesso do dia · pode levar até 30s enquanto o Power BI esquenta</div>
+</div>
+
+<div id="app" class="dashboard hidden">
+
+  <div class="top-bar" data-joga-header data-titulo="JOGA Analytics"></div>
+  <script src="/static/joga-header.js"></script>
+
+  <div id="bannerErro" class="banner-aviso hidden">
+    <span id="bannerErroMsg">Dados em atualização. Tente em alguns minutos.</span>
+    <button onclick="carregarTudo(true)">Tentar agora</button>
+  </div>
+
+  <!-- Filtro de supervisores (só admin/viewer) -->
+  <div id="filtroBar" class="filter-bar hidden">
+    <div class="fb-row">
+      <label for="inputSup">Supervisor (time)</label>
+      <input id="inputSup" list="dlSup" placeholder="Digite e selecione um supervisor…" autocomplete="off">
+      <datalist id="dlSup"></datalist>
+      <button id="btnLimparFiltro" class="btn-sm" style="display:none;">Limpar filtros</button>
+    </div>
+    <div id="chipsSup" class="chips"><span class="chips-empty">Sem filtro — visão geral (empresa toda)</span></div>
+  </div>
+
+  <!-- KPIs primários -->
+  <div class="kpi-grid row-prim">
+    <div class="kpi-card">
+      <div class="label">Venda Líquida (mês atual)</div>
+      <div class="value" id="k_venda">—</div>
+      <div class="yoy" id="k_venda_yoy">&nbsp;</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Lucro Total (mês atual)</div>
+      <div class="value" id="k_lucro">—</div>
+      <div class="yoy" id="k_lucro_yoy">&nbsp;</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Margem (%)</div>
+      <div class="value" id="k_margem">—</div>
+      <div class="yoy">&nbsp;</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Clientes Positivados</div>
+      <div class="value" id="k_clientes">—</div>
+      <div class="yoy" id="k_clientes_yoy">&nbsp;</div>
+    </div>
+  </div>
+
+  <!-- KPIs secundários -->
+  <div class="kpi-grid row-sec">
+    <div class="kpi-card">
+      <div class="label">Ticket Médio</div>
+      <div class="value" id="k_ticket">—</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Mix Médio</div>
+      <div class="value" id="k_mix">—</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Clientes Novos</div>
+      <div class="value" id="k_novos">—</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Valor Médio / Kg</div>
+      <div class="value" id="k_peso">—</div>
+    </div>
+  </div>
+
+  <!-- Charts -->
+  <div class="charts-grid">
+    <div class="chart-card">
+      <h3>Série temporal — 12 meses</h3>
+      <div class="chart-wrap"><canvas id="chartSerie"></canvas></div>
+    </div>
+    <div class="chart-card">
+      <h3>YoY — Métricas-chave (12m)</h3>
+      <div class="chart-wrap"><canvas id="chartYoy"></canvas></div>
+    </div>
+  </div>
+
+  <!-- Top 10 resumidos lado a lado -->
+  <div class="tables-2col">
+    <!-- Top 10 departamentos por lucro (clique → clientes) -->
+    <div class="table-card">
+      <h3 data-tip-key="Top 10 departamentos por lucro (12m)">Top 10 departamentos por lucro (12m) — clique para ver os clientes</h3>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Departamento</th>
+              <th class="num">Lucro 12m</th>
+            </tr>
+          </thead>
+          <tbody id="tbodyDeptos"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Top 10 vendedores por lucro (escondido p/ vendedor) -->
+    <div class="table-card hidden" id="cardVendedores">
+      <h3>Top 10 vendedores por lucro (12m)</h3>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Vendedor</th>
+              <th class="num">Lucro 12m</th>
+            </tr>
+          </thead>
+          <tbody id="tbodyVendedores"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top clientes -->
+  <div class="table-card">
+    <h3>Top 10 clientes por lucro (12m)</h3>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Cliente</th>
+            <th>UF</th>
+            <th>Vendedor</th>
+            <th class="num" onclick="sortTop('Lucro12m')" title="Ordenar por lucro">Lucro 12m<span id="setaTopLucro"></span></th>
+            <th class="num" onclick="sortTop('Venda12m')" title="Ordenar por venda">Venda 12m<span id="setaTopVenda"></span></th>
+          </tr>
+        </thead>
+        <tbody id="tbodyTop"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Painel lateral: clientes do departamento -->
+  <div id="backdropDepto" class="backdrop" onclick="fecharDeptoPanel()"></div>
+  <aside id="deptoPanel" class="side-panel">
+    <div class="side-head">
+      <div>
+        <h2 id="depto_titulo">—</h2>
+        <div id="depto_meta" style="font-size:0.74rem;color:var(--text-dim);font-family:'JetBrains Mono',monospace;">—</div>
+      </div>
+      <button onclick="fecharDeptoPanel()">×</button>
+    </div>
+    <div class="side-body" id="depto_body"></div>
+  </aside>
+
+</div>
+
+<script>
+const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+const BRL2 = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const NUM = new Intl.NumberFormat('pt-BR');
+const PCT = (v) => (v == null ? '—' : (v * 100).toFixed(1).replace('.', ',') + '%');
+const PCT2 = (v) => (v == null ? '—' : (v * 100).toFixed(2).replace('.', ',') + '%');
+
+Chart.defaults.font.family = "'DM Sans', sans-serif";
+// Chart.js v4 exige registrar o plugin manualmente (carregar o <script> não basta).
+// Registramos e desligamos por padrão pra não rotular Série/Pareto/Sazonalidade;
+// ligamos só no gráfico YoY.
+if (window.ChartDataLabels) {
+  Chart.register(window.ChartDataLabels);
+  Chart.defaults.set('plugins.datalabels', { display: false });
+}
+
+const MESES = ['','Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+// Globais consumidos por /static/drill-cliente.js
+const NOME_SEG = {
+  champions:          'Campeões',
+  loyal:              'Fiéis',
+  at_risk:            'Em Risco',
+  cant_lose:          'Não Perder',
+  potential_loyalist: 'Promissores',
+  new:                'Novos',
+  hibernating:        'Inativos',
+  lost:               'Perdidos',
+};
+window._modo = 'personalizada';
+
+// ── Filtro de supervisores (admin/viewer) ──
+let _supMap = {};            // {cod: {nome, tipo}}
+let _supSelecionados = [];   // ['18','19',...]
+
+async function loadSupervisoresMap() {
+  try {
+    const j = await fetchJSON('/api/_internal/supervisores-map');
+    _supMap = j.supervisores || {};
+    const dl = document.getElementById('dlSup');
+    dl.innerHTML = Object.entries(_supMap)
+      .sort((a, b) => (a[1].nome || '').localeCompare(b[1].nome || ''))
+      .map(([cod, v]) => `<option value="${(v.nome || ('Time ' + cod))} (${cod})">`).join('');
+  } catch (e) { console.warn('supervisores-map:', e); }
+}
+
+function _filtroParam() {
+  return _supSelecionados.length ? 'supervisor=' + _supSelecionados.join(',') : '';
+}
+function _comFiltro(url) {
+  const p = _filtroParam();
+  if (!p) return url;
+  return url + (url.includes('?') ? '&' : '?') + p;
+}
+
+function renderChips() {
+  const box = document.getElementById('chipsSup');
+  const btn = document.getElementById('btnLimparFiltro');
+  if (!_supSelecionados.length) {
+    box.innerHTML = '<span class="chips-empty">Sem filtro — visão geral (empresa toda)</span>';
+    btn.style.display = 'none';
+    return;
+  }
+  box.innerHTML = _supSelecionados.map(cod => {
+    const nome = (_supMap[cod] && _supMap[cod].nome) || ('Time ' + cod);
+    return `<span class="chip">${nome} (${cod}) <button onclick="removerSup('${cod}')" title="Remover">×</button></span>`;
+  }).join('');
+  btn.style.display = '';
+}
+
+function adicionarSup(cod) {
+  cod = String(cod);
+  if (!_supMap[cod]) return;                 // ignora código inválido
+  if (_supSelecionados.includes(cod)) return; // já está
+  _supSelecionados.push(cod);
+  renderChips();
+  recarregarDados();
+}
+function removerSup(cod) {
+  cod = String(cod);
+  _supSelecionados = _supSelecionados.filter(c => c !== cod);
+  renderChips();
+  recarregarDados();
+}
+function limparFiltros() {
+  if (!_supSelecionados.length) return;
+  _supSelecionados = [];
+  renderChips();
+  recarregarDados();
+}
+
+function setText(id, v) { document.getElementById(id).textContent = v; }
+
+// Badge de YoY dos cards. `info` (yoy_mes_info) traz o rótulo do mês comparado e o detalhe
+// do período pro tooltip — inclusive a contagem de dias úteis, que explica distorção de
+// calendário (ex.: 01–18/jul/26 tem 13 dias úteis; 01–18/jul/25 tinha 14).
+function setYoyBadge(id, v, info) {
+  const el = document.getElementById(id);
+  if (v == null) { el.textContent = ''; el.title = ''; return; }
+  const up = v >= 0;
+  el.className = 'yoy ' + (up ? 'up' : 'down');
+  const arrow = up ? '↗' : '↘';
+  el.textContent = `${arrow} ${PCT(v)} ${info ? info.rotulo : 'vs ano anterior'}`;
+  el.title = info
+    ? `${info.periodo}\n${info.dias_uteis} dias úteis vs ${info.dias_uteis_anterior}`
+    : '';
+}
+
+// fetchJSON vem do /static/fetch-resiliente.js (retry + backoff + timeout)
+
+async function loadKpis() {
+  const d = await fetchJSON(_comFiltro('/api/dashboard/kpis'));
+  const p = d.primarios || {};
+  const s = d.secundarios || {};
+  // Cards são do MÊS ATUAL → o % embaixo deles compara MÊS com MÊS (yoy_mes).
+  // d.yoy (12m vs 12m) fica reservado ao gráfico YoY, onde o rótulo diz o que ele é.
+  const y = d.yoy_mes || {};
+  const yInfo = d.yoy_mes_info || null;
+  setText('k_venda',    p.venda_liquida != null ? BRL.format(p.venda_liquida) : '—');
+  setText('k_lucro',    p.lucro_total   != null ? BRL.format(p.lucro_total)   : '—');
+  setText('k_margem',   PCT2(p.margem));
+  setText('k_clientes', s.clientes_positivados != null ? NUM.format(s.clientes_positivados) : '—');
+  setText('k_ticket',   p.ticket_medio  != null ? BRL2.format(p.ticket_medio) : '—');
+  setText('k_mix',      s.total_mix     != null ? NUM.format(s.total_mix)     : '—');
+  setText('k_novos',    s.clientes_novos != null ? NUM.format(s.clientes_novos) : '—');
+  setText('k_peso',     s.valor_medio_peso != null ? BRL2.format(s.valor_medio_peso) + '/kg' : '—');
+  setYoyBadge('k_venda_yoy',    y.receita_liquida,     yInfo);
+  setYoyBadge('k_lucro_yoy',    y.lucro_bruto,         yInfo);
+  setYoyBadge('k_clientes_yoy', y.positivacao_cliente, yInfo);
+}
+
+let _charts = {};
+function drawChart(id, cfg) {
+  if (_charts[id]) _charts[id].destroy();
+  _charts[id] = new Chart(document.getElementById(id), cfg);
+}
+
+async function loadSerie() {
+  const d = await fetchJSON(_comFiltro('/api/dashboard/serie?periodo=12m'));
+  const rows = (d.rows || []).slice().sort((a,b) => (a.AnoMes||0) - (b.AnoMes||0));
+  const labels = rows.map(r => {
+    const am = String(r.AnoMes || ''); // ex 202505
+    return MESES[parseInt(am.slice(4,6),10)] + '/' + am.slice(2,4);
+  });
+  drawChart('chartSerie', {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Venda Líquida', data: rows.map(r => r.VendaLiquida), borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.1)', tension: 0.3, yAxisID: 'y' },
+        { label: 'Lucro Total',   data: rows.map(r => r.LucroTotal),   borderColor: '#34d399', backgroundColor: 'rgba(52,211,153,0.1)', tension: 0.3, yAxisID: 'y' },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + BRL.format(c.parsed.y) } } },
+      scales: { y: { ticks: { callback: v => BRL.format(v) } } }
+    }
+  });
+}
+
+async function loadYoy() {
+  const d = await fetchJSON(_comFiltro('/api/dashboard/yoy'));
+  const y = d.yoy || {};
+  drawChart('chartYoy', {
+    type: 'bar',
+    data: {
+      labels: ['Receita', 'Lucro', 'Positivação Cliente', 'Positivação Mix'],
+      datasets: [{
+        label: 'Crescimento Ano a Ano',
+        data: [y.receita_liquida, y.lucro_bruto, y.positivacao_cliente, y.positivacao_mix],
+        backgroundColor: ['#38bdf8', '#34d399', '#818cf8', '#fb923c'],
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      layout: { padding: { top: 24, bottom: 8 } },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: c => (c.parsed.y == null ? 'sem base no período anterior' : PCT(c.parsed.y)) } },
+        datalabels: {
+          display: true,
+          anchor: 'end',
+          align: 'end',
+          offset: 4,
+          clamp: true,
+          // Fica ACIMA da barra, sobre o fundo da página → tem de seguir o tema (antes era
+          // '#e2e8f0' cravado, sumia no branco). Função = reavaliada a cada update, então a
+          // troca de tema ao vivo repinta o rótulo.
+          color: () => getComputedStyle(document.documentElement).getPropertyValue('--text').trim() || '#e2e8f0',
+          font: { weight: 700, size: 12 },
+          formatter: v => (v == null ? '—' : PCT(v)),
+        }
+      },
+      scales: { y: { ticks: { callback: v => PCT(v) } } }
+    }
+  });
+}
+
+let _topDeptos = [];  // cache local da última carga (usado pelo drill pra título/meta)
+let _deptoRows = [];  // clientes do depto aberto no painel lateral (pra reordenar sem refazer fetch)
+let _deptoSort = { col: 'VendaCat', dir: 'desc' };  // ordenação ativa do painel (default: maior venda → menor)
+
+async function loadTopDeptos() {
+  const d = await fetchJSON(_comFiltro('/api/categorias'));
+  const rows = (d.categorias || []).slice()
+    .sort((a, b) => (b.lucro || 0) - (a.lucro || 0))
+    .slice(0, 10);
+  _topDeptos = rows;
+  const tbody = document.getElementById('tbodyDeptos');
+  tbody.innerHTML = rows.map((r, i) => `
+    <tr onclick="abrirDeptoPanel('${r.codepto == null ? 'null' : r.codepto}')">
+      <td>${i+1}</td>
+      <td>${r.nome || ('Depto ' + r.codepto)}</td>
+      <td class="num">${BRL.format(r.lucro || 0)}</td>
+    </tr>
+  `).join('');
+  if (!rows.length) tbody.innerHTML = '<tr><td colspan="3" style="color:var(--text-dim)">Sem dados no escopo atual.</td></tr>';
+}
+
+async function abrirDeptoPanel(codepto) {
+  const depto = _topDeptos.find(d => String(d.codepto) === String(codepto)
+    || (codepto === 'null' && d.codepto == null));
+  document.getElementById('depto_titulo').textContent = depto ? (depto.nome || ('Depto ' + codepto)) : 'Departamento';
+  document.getElementById('depto_meta').textContent = depto
+    ? `Lucro ${BRL.format(depto.lucro || 0)} · Venda ${BRL.format(depto.venda || 0)}` : '';
+  document.getElementById('deptoPanel').classList.add('open');
+  document.getElementById('backdropDepto').classList.add('show');
+  const body = document.getElementById('depto_body');
+  body.innerHTML = '<div style="color:var(--text-dim);font-size:0.85rem">Carregando clientes…</div>';
+  try {
+    const d = await fetchJSON(_comFiltro(`/api/categorias/${codepto}/clientes?limit=30`));
+    _deptoRows = d.rows || [];
+    _deptoSort = { col: 'VendaCat', dir: 'desc' };   // sempre reabre na ordem padrão (maior venda → menor)
+    if (!_deptoRows.length) { body.innerHTML = '<div style="color:var(--text-dim)">Nenhum cliente nesse departamento.</div>'; return; }
+    renderDeptoTabela();
+  } catch (e) {
+    body.innerHTML = '<div style="color:var(--red)">Erro ao carregar clientes do departamento.</div>';
+  }
+}
+
+// Ordenação clicável da tabela de clientes do depto. Só colunas numéricas (Venda / Lucro).
+// Reordena apenas as ~30 linhas já carregadas — "menores" = menores dentre o top 30 por venda.
+function sortDepto(col) {
+  if (_deptoSort.col === col) {
+    _deptoSort.dir = _deptoSort.dir === 'desc' ? 'asc' : 'desc';  // mesmo header → inverte
+  } else {
+    _deptoSort = { col, dir: 'desc' };                            // header novo → começa do maior
+  }
+  renderDeptoTabela();
+}
+
+function _setaDepto(col) {
+  if (_deptoSort.col !== col) return '';
+  return _deptoSort.dir === 'desc' ? ' ▼' : ' ▲';
+}
+
+function renderDeptoTabela() {
+  const { col, dir } = _deptoSort;
+  const mult = dir === 'desc' ? -1 : 1;
+  const rows = _deptoRows.slice().sort((a, b) => ((a[col] || 0) - (b[col] || 0)) * mult);
+  document.getElementById('depto_body').innerHTML = `
+    <table>
+      <thead><tr>
+        <th>#</th><th>Cliente</th><th>UF</th>
+        <th class="num" onclick="sortDepto('VendaCat')" title="Ordenar por venda">Venda 12m${_setaDepto('VendaCat')}</th>
+        <th class="num" onclick="sortDepto('LucroCat')" title="Ordenar por lucro">Lucro 12m${_setaDepto('LucroCat')}</th>
+      </tr></thead>
+      <tbody>
+        ${rows.map((r, i) => `
+          <tr>
+            <td>${i+1}</td>
+            <td>${r.CLIENTE || ('Cliente #' + r.CODCLI)}</td>
+            <td><span class="badge">${r.UF || '—'}</span></td>
+            <td class="num">${BRL.format(r.VendaCat || 0)}</td>
+            <td class="num">${BRL.format(r.LucroCat || 0)}</td>
+          </tr>`).join('')}
+      </tbody>
+    </table>`;
+}
+
+function fecharDeptoPanel() {
+  document.getElementById('deptoPanel').classList.remove('open');
+  document.getElementById('backdropDepto').classList.remove('show');
+}
+
+async function loadTopVendedores() {
+  // Vendedor não tem acesso ao ranking (403) — tabela fica escondida pra ele (ver loadMe)
+  if (_role === 'vendedor') return;
+  // tipovend vazio = todos os tipos (R/E/I). Supervisor vê a equipe inteira (ex: telemarketing
+  // é tipo 'E'); o Top 10 vira ranking real por lucro, sem travar em representantes.
+  const d = await fetchJSON(_comFiltro('/api/vendedores?tipovend='));
+  const rows = (d.vendedores || []).slice(0, 10);  // já vem ordenado por lucro
+  const tbody = document.getElementById('tbodyVendedores');
+  tbody.innerHTML = rows.map((r, i) => `
+    <tr>
+      <td>${i+1}</td>
+      <td>${r.nome || ('RCA ' + r.codusur)} ${r.codusur ? '(' + r.codusur + ')' : ''}</td>
+      <td class="num">${BRL.format(r.lucro || 0)}</td>
+    </tr>
+  `).join('');
+  if (!rows.length) tbody.innerHTML = '<tr><td colspan="3" style="color:var(--text-dim)">Sem vendedores no escopo atual.</td></tr>';
+}
+
+let _vendedoresMap = {};  // populado por loadVendedoresMap() — usado em loadTop e Pareto
+
+async function loadVendedoresMap() {
+  try {
+    const j = await fetchJSON('/api/_internal/vendedores-map');
+    _vendedoresMap = j.vendedores || {};
+  } catch (e) { console.warn('vendedores-map:', e); }
+}
+
+function nomeVendedor(codusur) {
+  if (codusur == null) return '—';
+  const v = _vendedoresMap[String(codusur)];
+  if (v && v.nome) return `${v.nome} (${codusur})`;
+  return `RCA ${codusur}`;
+}
+
+let _topRows = [];  // clientes do Top 10 (pra reordenar sem refazer fetch)
+let _topSort = { col: 'Lucro12m', dir: 'desc' };  // ordenação ativa (default: maior lucro → menor)
+
+async function loadTop() {
+  const d = await fetchJSON(_comFiltro('/api/dashboard/top-clientes?metrica=lucro&limit=10'));
+  _topRows = d.rows || [];
+  _topSort = { col: 'Lucro12m', dir: 'desc' };   // recarga sempre volta pro padrão
+  renderTop();
+}
+
+// Ordenação clicável do Top 10 clientes. Só colunas numéricas (Lucro / Venda).
+// Reordena apenas as 10 linhas já carregadas (top 10 por lucro).
+function sortTop(col) {
+  if (_topSort.col === col) {
+    _topSort.dir = _topSort.dir === 'desc' ? 'asc' : 'desc';  // mesmo header → inverte
+  } else {
+    _topSort = { col, dir: 'desc' };                          // header novo → começa do maior
+  }
+  renderTop();
+}
+
+function renderTop() {
+  const { col, dir } = _topSort;
+  const mult = dir === 'desc' ? -1 : 1;
+  const rows = _topRows.slice().sort((a, b) => ((a[col] || 0) - (b[col] || 0)) * mult);
+  document.getElementById('tbodyTop').innerHTML = rows.map((r, i) => `
+    <tr>
+      <td>${i+1}</td>
+      <td>${r.CLIENTE || ('Cliente #' + r.CODCLI)}</td>
+      <td><span class="badge">${r.UF || '—'}</span></td>
+      <td>${nomeVendedor(r.CODUSUR)}</td>
+      <td class="num">${BRL.format(r.Lucro12m || 0)}</td>
+      <td class="num">${BRL.format(r.Venda12m || 0)}</td>
+    </tr>
+  `).join('');
+  const seta = () => (dir === 'desc' ? ' ▼' : ' ▲');
+  document.getElementById('setaTopLucro').textContent = col === 'Lucro12m' ? seta() : '';
+  document.getElementById('setaTopVenda').textContent = col === 'Venda12m' ? seta() : '';
+}
+
+let _role = null;
+
+async function loadMe() {
+  try {
+    const j = await fetchJSON('/api/me');
+    _role = j.role;
+    // Filtro de supervisores só pra quem tem visão ampla
+    if (j.role === 'admin' || j.role === 'viewer') document.getElementById('filtroBar').classList.remove('hidden');
+    // Top 10 vendedores: vendedor não tem acesso ao ranking (403) → esconde a tabela
+    if (j.role !== 'vendedor') document.getElementById('cardVendedores').classList.remove('hidden');
+  } catch (e) { /* /api/me retorna 401 → redirect já feito */ }
+}
+
+// Re-dispara só os 6 indicadores (sem refazer login/me/maps) — usado nas mudanças de filtro
+async function recarregarDados() {
+  document.getElementById('bannerErro').classList.add('hidden');
+  const resultados = await Promise.allSettled([
+    loadKpis(), loadSerie(), loadYoy(), loadTopDeptos(), loadTopVendedores(), loadTop()
+  ]);
+  const falhas = resultados.filter(r => r.status === 'rejected');
+  if (falhas.length > 0) {
+    console.error('Falhas ao recarregar:', falhas.map(f => f.reason));
+    const msg = document.getElementById('bannerErroMsg');
+    msg.textContent = `Não foi possível recarregar ${falhas.length} indicador(es). Tente novamente.`;
+    document.getElementById('bannerErro').classList.remove('hidden');
+  }
+}
+
+// Listeners do filtro (elementos existem no parse; #app só é revelado depois)
+(function initFiltroSupervisor() {
+  const inputSup = document.getElementById('inputSup');
+  inputSup.addEventListener('change', () => {
+    const m = inputSup.value.match(/\((\d+)\)\s*$/);
+    if (m) { adicionarSup(m[1]); inputSup.value = ''; }
+  });
+  document.getElementById('btnLimparFiltro').addEventListener('click', limparFiltros);
+})();
+
+let _erros = 0;
+async function carregarTudo(retry) {
+  document.getElementById('bannerErro').classList.add('hidden');
+  if (retry) document.getElementById('loading').classList.remove('hidden');
+  const hintTimer = setTimeout(() => {
+    const hint = document.getElementById('loading-hint');
+    if (hint) hint.style.display = 'block';
+  }, 5000);
+  try {
+    await loadMe();
+    await Promise.allSettled([loadVendedoresMap(), loadSupervisoresMap()]);
+    const resultados = await Promise.allSettled([
+      loadKpis(), loadSerie(), loadYoy(), loadTopDeptos(), loadTopVendedores(), loadTop()
+    ]);
+    clearTimeout(hintTimer);
+    document.getElementById('loading').classList.add('hidden');
+    document.getElementById('app').classList.remove('hidden');
+    const falhas = resultados.filter(r => r.status === 'rejected');
+    if (falhas.length > 0) {
+      console.error('Falhas no carregamento:', falhas.map(f => f.reason));
+      _erros++;
+      const msg = document.getElementById('bannerErroMsg');
+      msg.textContent = _erros >= 2
+        ? `Não foi possível carregar ${falhas.length} indicador(es). O Power BI pode estar em atualização — tente em alguns minutos.`
+        : `Não foi possível carregar ${falhas.length} de ${resultados.length} indicadores. Tente novamente.`;
+      document.getElementById('bannerErro').classList.remove('hidden');
+    } else {
+      _erros = 0;
+    }
+  } catch (e) {
+    clearTimeout(hintTimer);
+    console.error(e);
+    _erros++;
+    document.getElementById('loading').classList.add('hidden');
+    document.getElementById('app').classList.remove('hidden');
+    const msg = document.getElementById('bannerErroMsg');
+    msg.textContent = 'Erro ao carregar dados básicos. Faça login novamente se necessário.';
+    document.getElementById('bannerErro').classList.remove('hidden');
+  }
+}
+
+carregarTudo();
+</script>
+</body>
+</html>

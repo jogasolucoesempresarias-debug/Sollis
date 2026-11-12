@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Carteira em risco × recuperada</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
+<script src="/static/fetch-resiliente.js"></script>
+<link rel="stylesheet" href="/static/tooltips.css">
+<script defer src="/static/tooltips.js"></script>
+<script defer src="/static/plano-cliente.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<script src="/static/chart-tema.js"></script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'DM Sans',sans-serif; background:var(--bg); color:var(--text); min-height:100vh; }
+  @keyframes fadeUp { from { opacity:0; transform:translateY(16px);} to { opacity:1; transform:translateY(0);} }
+  .dashboard { padding:24px; max-width:1600px; margin:0 auto; animation:fadeUp .4s ease; }
+  .top-bar { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:14px; }
+  /* Cabeçalho (joga-header.js monta o markup; o estilo é da página — sem isto o logo estoura) */
+  .brand { display:flex; align-items:center; gap:12px; }
+  .brand .mark { width:36px; height:36px; border-radius:8px; background:linear-gradient(135deg,var(--accent),var(--accent2)); display:flex; align-items:center; justify-content:center; font-weight:700; color: var(--sobre-accent); flex:0 0 36px; }
+  .top-bar h1 { font-size:1.3rem; font-weight:700; background:linear-gradient(135deg,var(--accent),var(--accent2)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+  .meta { font-size:.74rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace; }
+  .nav { display:flex; gap:8px; flex-wrap:wrap; }
+  .nav .btn-sm, .nav a { text-decoration:none; }
+  .btn-sm { padding:7px 14px; background:var(--surface2); border:1px solid var(--border); color:var(--text); font-weight:500; font-size:.78rem; border-radius:7px; cursor:pointer; text-decoration:none; display:inline-block; font-family:inherit; }
+  .btn-sm:hover, .btn-sm.on { border-color:var(--accent); color:var(--accent); }
+  .btn-export { padding:8px 14px; background:linear-gradient(135deg,var(--accent),var(--accent2)); color: var(--sobre-accent); border:none; border-radius:7px; cursor:pointer; font-weight:700; font-size:.8rem; font-family:inherit; }
+
+  .controls { display:flex; gap:12px; flex-wrap:wrap; align-items:center; background:var(--surface); border:1px solid var(--border); border-radius:11px; padding:12px 16px; margin-bottom:10px; }
+  .ctrl-label { font-size:.66rem; color:var(--text-dim); text-transform:uppercase; letter-spacing:.04em; font-weight:600; }
+  select { background:var(--surface2); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-family:inherit; font-size:.8rem; }
+  .regua { font-size:.74rem; color:var(--text-dim); margin:0 2px 14px; line-height:1.5; }
+  .regua b { color:var(--text); }
+
+  .breadcrumb { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:14px; font-size:.9rem; }
+  .breadcrumb .crumb { color:var(--accent); cursor:pointer; font-weight:600; }
+  .breadcrumb .crumb.current { color:var(--text); cursor:default; }
+  .breadcrumb .sep { color:var(--text-dim); }
+
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:18px; }
+  /* saldo de recuperação (06/10/2026): positivo = BOM = verde — 'na nossa cabeça + é bom e − é ruim' (João) */
+  .saldo-pos { color:var(--green); font-weight:700; } .saldo-neg { color:var(--red); font-weight:700; }
+  @media (max-width:900px){ .kpis { grid-template-columns:repeat(2,1fr);} }
+  @media (max-width:520px){ .kpis { grid-template-columns:1fr;} .dashboard { padding:16px; } }
+  .kpi { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px 18px; position:relative; overflow:hidden; }
+  .kpi::before { content:''; position:absolute; top:0; left:0; right:0; height:4px; background:var(--border); }
+  .kpi.g::before { background:var(--green);} .kpi.y::before { background:var(--yellow);} .kpi.r::before { background:var(--red);} .kpi.b::before{ background:var(--accent);} .kpi.o::before{ background:var(--orange);}
+  .kpi .label { font-size:.68rem; font-weight:600; color:var(--text-dim); text-transform:uppercase; letter-spacing:.05em; margin-bottom:8px; }
+  .kpi .value { font-size:1.7rem; font-weight:700; font-family:'JetBrains Mono',monospace; line-height:1.1; }
+  .kpi .sub { font-size:.72rem; color:var(--text-dim); margin-top:6px; line-height:1.45; }
+
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px 18px; margin-bottom:18px; }
+  .card h3 { font-size:.72rem; font-weight:600; color:var(--text-dim); text-transform:uppercase; letter-spacing:.05em; margin-bottom:14px; }
+  .grid2 { display:grid; grid-template-columns: 1fr 1.4fr; gap:18px; }
+  @media (max-width:1280px){ .grid2 { grid-template-columns:1fr; } }  /* abaixo disso a ponte (5 caixas) não cabe em meia tela */
+
+  /* 5 colunas SEMPRE na mesma linha (a 5ª caía sozinha embaixo com flex-wrap); em tela de
+     celular vira 2 colunas. minmax(0,1fr) deixa a coluna encolher abaixo do conteúdo. */
+  .ponte { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:6px; }
+  .saldo-box { margin-top:8px; padding:9px 12px; border-radius:9px; background:var(--surface2); border:1px solid var(--border);
+    display:flex; flex-wrap:wrap; gap:6px 14px; align-items:baseline; font-size:.82rem; }
+  .saldo-box .n { font-family:'JetBrains Mono',monospace; font-size:1.05rem; }
+  @media (max-width:560px){ .ponte { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+  .pt { background:var(--surface2); border:1px solid var(--border); border-radius:9px; padding:9px 10px; overflow:hidden; min-width:0; }
+  .pt .op { font-family:'JetBrains Mono',monospace; font-size:.9rem; color:var(--text-dim); }
+  .pt .n { font-size:1.15rem; font-weight:700; font-family:'JetBrains Mono',monospace; white-space:nowrap; }
+  .pt .v { font-size:.72rem; color:var(--text-dim); font-family:'JetBrains Mono',monospace; white-space:nowrap; }
+  .pt .l { font-size:.62rem; text-transform:uppercase; color:var(--text-dim); letter-spacing:.03em; margin-bottom:4px; min-height:2.4em; line-height:1.2; }
+  .pt.mais .n { color:var(--red);} .pt.menos .n { color:var(--green);} .pt.perd .n { color:var(--text-dim);}
+
+  table { width:100%; border-collapse:collapse; font-size:.8rem; }
+  thead th { text-align:left; font-weight:600; font-size:.66rem; text-transform:uppercase; letter-spacing:.04em; color:var(--text-dim); border-bottom:1px solid var(--border); padding:9px 8px; white-space:nowrap; }
+  thead th.num, td.num { text-align:right; }
+  td { padding:8px; border-bottom:1px solid var(--border); }
+  td.num { font-family:'JetBrains Mono',monospace; white-space:nowrap; }
+  tbody tr.click { cursor:pointer; }
+  tbody tr.click:hover { background:rgba(var(--accent-rgb), .05); }
+  .small { font-size:.68rem; color:var(--text-dim); }
+  .tag { padding:1px 7px; border-radius:9px; font-size:.64rem; font-weight:700; background:rgba(var(--yellow-rgb), .15); color:var(--yellow); white-space:nowrap; }
+  .tag.r { background:rgba(var(--red-rgb), .15); color:var(--red); }
+  .tabs { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; align-items:center; }
+  .table-scroll { overflow-x:auto; }
+  .chart-wrap { position:relative; height:260px; }
+
+  .loading-screen { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:60vh; gap:14px; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body data-page="recuperacao">
+
+<div id="loading" class="loading-screen">
+  <img src="/static/joga-loader.svg" alt="JOGA" width="78" height="78" style="object-fit: contain;">
+  <div style="color:var(--text-dim); font-size:.85rem;">Montando a carteira em risco e a recuperada…</div>
+</div>
+
+<div id="app" class="dashboard hidden">
+  <div class="top-bar" data-joga-header data-titulo="Carteira em risco × recuperada"></div>
+  <script src="/static/joga-header.js"></script>
+
+  <div class="controls">
+    <span class="ctrl-label">Mês</span>
+    <select id="selMes" onchange="setMes(this.value)"></select>
+    <div class="tabs" id="segPeriodo" style="margin:0"></div>
+    <span class="small" id="mesInfo"></span>
+  </div>
+  <p class="regua" id="regua"></p>
+
+  <div class="breadcrumb" id="breadcrumb"></div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3 id="ponteTitulo">Ponte do mês — estoque em risco</h3>
+      <div class="ponte" id="ponte"></div>
+      <div class="saldo-box" id="ponteSaldo"></div>
+      <p class="small" id="ponteNota" style="margin-top:10px; line-height:1.5;"></p>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <h3 style="margin:0">12 meses — entraram em risco × recuperados</h3>
+        <div class="tabs" style="margin:0">
+          <button class="btn-sm on" id="modoCli" onclick="setModoSerie('clientes')">Clientes</button>
+          <button class="btn-sm" id="modoRs" onclick="setModoSerie('valor')">R$/mês</button>
+        </div>
+      </div>
+      <div class="chart-wrap"><canvas id="chartSerie"></canvas></div>
+    </div>
+  </div>
+
+  <div class="card" id="cardTimes">
+    <h3>Times</h3>
+    <div class="table-scroll"><table>
+      <thead><tr>
+        <th>Time</th>
+        <th class="num" title="Clientes da BASE do time (cadastro) em risco no fim do mês">Em risco</th>
+        <th class="num" title="Valor mensal desses clientes (venda 12m até a última compra ÷ 12)">Valor mensal em risco</th>
+        <th class="num" title="Positivação abaixo da referência (p75 dos vendedores do mesmo universo, por classe ABC), só dos clientes que NÃO estão em risco">Potencial de positivação</th>
+        <th class="num" title="Clientes da base do time que ENTRARAM em risco no mês · valor mensal deles">Entraram em risco</th>
+        <th class="num" title="Clientes da base do time recuperados no mês, por QUALQUER vendedor — do risco + da base perdida. O R$ é a VENDA feita no mês (não o valor mensal).">Recuperado da base<br><span class="small rotVenda">venda no mês</span></th>
+        <th class="num" title="O que os vendedores do time recuperaram, de QUALQUER base — é quem leva o crédito. O R$ é a VENDA feita no mês.">Recuperado pelo time<br><span class="small rotVenda">venda no mês</span></th>
+        <th class="num" title="Recuperações do time em clientes da base de OUTRO time">De outra base</th>
+        <th class="num" title="Clientes da base do time que OUTROS times recuperaram (o time não vendeu). Recuperado da base = (pelo time − de outra base) + por outros.">Por outros</th>
+        <th class="num" title="Recuperado da base (risco + perdida) − entraram em risco, em clientes e em valor mensal. Positivo (verde) = recuperou mais do que perdeu; negativo (vermelho) = perdeu mais do que recuperou.">Saldo de recuperação</th>
+      </tr></thead>
+      <tbody id="timesBody"></tbody>
+    </table></div>
+  </div>
+
+  <div class="card" id="cardRcas">
+    <h3 id="rcasTitulo">Vendedores</h3>
+    <div class="table-scroll"><table>
+      <thead><tr>
+        <th>Vendedor</th>
+        <th class="num">Em risco</th>
+        <th class="num">Valor mensal em risco</th>
+        <th class="num">Potencial de positivação</th>
+        <th class="num" title="Clientes da carteira dele que ENTRARAM em risco no mês · valor mensal deles">Entraram em risco</th>
+        <th class="num" title="Clientes da carteira dele recuperados no mês, por QUALQUER vendedor — do risco + da base perdida. O R$ é a VENDA feita no mês (não o valor mensal).">Recuperado da base<br><span class="small rotVenda">venda no mês</span></th>
+        <th class="num" title="O que ele recuperou, de QUALQUER base — é quem leva o crédito. O R$ é a VENDA feita no mês.">Recuperado por ele<br><span class="small rotVenda">venda no mês</span></th>
+        <th class="num" title="Recuperações dele em clientes da carteira de OUTRO vendedor">De outra base</th>
+        <th class="num" title="Clientes da carteira dele que OUTROS vendedores recuperaram (ele não vendeu). Recuperado da base = (por ele − de outra base) + por outros.">Por outros</th>
+        <th class="num" title="Recuperado da base (risco + perdida) − entraram em risco, em clientes e em valor mensal. Positivo (verde) = recuperou mais do que perdeu; negativo (vermelho) = perdeu mais do que recuperou.">Saldo de recuperação</th>
+      </tr></thead>
+      <tbody id="rcasBody"></tbody>
+    </table></div>
+  </div>
+
+  <div class="card">
+    <div class="tabs">
+      <button class="btn-sm on" id="tabRisco" onclick="setLista('risco')">Em risco hoje</button>
+      <button class="btn-sm" id="tabRec" onclick="setLista('recuperados')">Recuperados no mês</button>
+      <span class="ctrl-label" style="margin-left:8px;">Plano</span>
+      <select id="selPlano" onchange="setPlano(this.value)" title="Filtra pela ÚLTIMA ação registrada no plano do cliente">
+        <option value="">Todos</option>
+        <option value="sem">Sem plano</option>
+        <option value="com">Com plano</option>
+        <option value="transferir">↪ Transferir</option>
+        <option value="retorno_agendado">Retorno agendado</option>
+        <option value="pedido_prometido">Pedido prometido</option>
+        <option value="pedido_feito">Pedido feito</option>
+        <option value="nao_compra_mais">Não compra mais</option>
+        <option value="sem_contato">Sem contato</option>
+        <option value="ligacao_feita">Ligação feita</option>
+      </select>
+      <span class="small" id="listaInfo" style="margin-left:8px;"></span>
+      <button class="btn-export" style="margin-left:auto;" onclick="exportarLista()">⬇ CSV</button>
+    </div>
+    <div class="table-scroll"><table>
+      <thead id="listaHead"></thead>
+      <tbody id="listaBody"></tbody>
+    </table></div>
+  </div>
+</div>
+
+<script>
+const BRL = new Intl.NumberFormat('pt-BR', { style:'currency', currency:'BRL', maximumFractionDigits:0 });
+const NUM = new Intl.NumberFormat('pt-BR');
+const PCT = v => (v==null ? '—' : (v*100).toFixed(1).replace('.', ',') + '%');
+// Valor compacto para as caixas estreitas da ponte (1,16 mi · 339 mil). Sem "R$": a legenda da
+// ponte declara "R$ por mês" uma vez; o valor exato vai no tooltip.
+const BRLC = v => {
+  const a = Math.abs(v || 0);
+  if (a >= 1e6) return (v / 1e6).toFixed(2).replace('.', ',') + ' mi';
+  if (a >= 1e3) return Math.round(v / 1e3) + ' mil';
+  return NUM.format(Math.round(v || 0));
+};
+const MES = am => { const s = String(am); return `${s.slice(4)}/${s.slice(0,4)}`; };
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+const params = new URLSearchParams(location.search);
+let _mes = params.get('mes') || '';
+let _periodo = params.get('periodo') || '';   // mes_atual, 3m, 6m, ano (pedido do João, 06/11/2026)
+let _sup = params.get('supervisor') || '';
+let _vend = params.get('vendedor') || '';
+let _lista = 'risco';
+let _plano = params.get('plano') || '';   // filtro de plano das listas (06/10/2026) — aplicado no servidor
+let _data = null;
+let _chart = null;
+
+function qs(extra) {
+  const p = new URLSearchParams();
+  if (_periodo) p.set('periodo', _periodo); else if (_mes) p.set('mes', _mes);
+  if (_sup) p.set('supervisor', _sup);
+  if (_vend) p.set('vendedor', _vend);
+  Object.entries(extra || {}).forEach(([k, v]) => p.set(k, v));
+  return p.toString();
+}
+
+function navegar() {
+  const p = new URLSearchParams();
+  if (_periodo) p.set('periodo', _periodo); else if (_mes) p.set('mes', _mes);
+  if (_sup) p.set('supervisor', _sup);
+  if (_vend) p.set('vendedor', _vend);
+  history.replaceState(null, '', '/recuperacao' + (p.toString() ? '?' + p : ''));
+  carregar();
+}
+
+function setMes(m) { _mes = m; _periodo = ''; navegar(); }
+// clicar de novo no período ativo volta ao mês único (o último fechado)
+function setPeriodo(p) { _periodo = (_periodo === p) ? '' : p; _mes = ''; navegar(); }
+const variosMeses = () => (_data.periodo_meses || []).length > 1;
+const rotPer = () => variosMeses() ? 'no período' : 'no mês';
+function irEmpresa() { _sup = ''; _vend = ''; navegar(); }
+function irTime(id) { _sup = String(id); _vend = ''; navegar(); }
+function irVendedor(id) { _vend = String(id); navegar(); }
+
+async function carregar() {
+  try {
+    _data = await fetchJSON('/api/recuperacao?' + qs());
+    _periodo = _data.periodo || '';
+    _mes = _periodo ? '' : String(_data.mes);
+    document.getElementById('loading').classList.add('hidden');
+    document.getElementById('app').classList.remove('hidden');
+    render();
+    carregarLista();
+  } catch (e) {
+    document.getElementById('loading').innerHTML = '<div style="color:var(--red)">Erro ao carregar: ' + esc(e) + '</div>';
+  }
+}
+
+function render() {
+  const d = _data, r = d.regua;
+  document.getElementById('selMes').innerHTML = (d.periodo ? '<option value="" selected>—</option>' : '') + d.meses.slice().reverse().map(m =>
+    `<option value="${m}" ${!d.periodo && String(m) === String(d.mes) ? 'selected' : ''}>${MES(m)}${m === d.mes_atual ? ' (parcial)' : ''}</option>`).join('');
+  document.getElementById('segPeriodo').innerHTML = (d.periodos || []).map(([k, l]) =>
+    `<button class="btn-sm ${d.periodo === k ? 'on' : ''}" onclick="setPeriodo('${k}')">${l}</button>`).join('');
+  const ms = d.periodo_meses || [d.mes], dia = (d.hoje || '').split('-').reverse().slice(0, 2).join('/');
+  document.getElementById('mesInfo').textContent = d.parcial ? `Mês em curso, até ${dia}: os números ainda vão mudar.`
+    : (ms.length > 1 ? `${MES(ms[0])} a ${MES(ms[ms.length - 1])} (meses fechados)` : '');
+  document.getElementById('ponteTitulo').textContent = (variosMeses() ? 'Ponte do período' : 'Ponte do mês') + ' — estoque em risco';
+  document.getElementById('tabRec').textContent = 'Recuperados ' + rotPer();
+  document.querySelectorAll('.rotVenda').forEach(e => { e.textContent = 'venda ' + rotPer(); });
+  document.getElementById('regua').innerHTML =
+    `<b>Em risco</b> = mais de ${r.inativo_dias} dias sem comprar <b>e</b> além do próprio ciclo de compra do cliente · ` +
+    `<b>perdido</b> = mais de ${r.perdido_dias} dias · <b>recuperado</b> = voltou a comprar estando em risco ou perdido; ` +
+    `o crédito é de <b>quem vendeu</b>, e o dono do cadastro aparece ao lado · <b>valor mensal</b> = venda dos 12 meses até a última compra ÷ 12 · ` +
+    `a partir de ${r.erp_inativo_dias} dias o ERP marca o cliente como inativo.`;
+  renderBreadcrumb();
+  renderKpis();
+  renderPonte();
+  renderSerie();
+  renderPlacar();
+}
+
+function renderBreadcrumb() {
+  const parts = [`<span class="crumb ${!_sup && !_vend ? 'current' : ''}" onclick="irEmpresa()">🏢 Empresa</span>`];
+  if (_sup) {
+    const t = (_data.times.find(x => String(x.codsupervisor) === _sup) || {}).nome || ('Time ' + _sup);
+    parts.push('<span class="sep">▸</span>', `<span class="crumb ${_vend ? '' : 'current'}" onclick="irTime(${_sup})">👥 ${esc(t)}</span>`);
+  }
+  if (_vend) {
+    const v = (_data.rcas.find(x => String(x.codusur) === _vend) || {}).nome || ('RCA ' + _vend);
+    parts.push('<span class="sep">▸</span>', `<span class="crumb current">🧑‍💼 ${esc(v)}</span>`);
+  }
+  document.getElementById('breadcrumb').innerHTML = parts.join(' ');
+}
+
+function sinal(n) { return (n > 0 ? '+' : '') + NUM.format(n || 0); }
+// Cor pelo PRÓPRIO sinal (05/10/2026): clientes e R$ podem discordar — abr/26 do Eliedson foi −1
+// cliente (melhorou) e +R$ 818/mês (piorou); com a cor dos clientes o R$ saía verde.
+function clsSinal(v) { return v > 0 ? 'saldo-pos' : (v < 0 ? 'saldo-neg' : ''); }
+function sinalBRL(v) { return (v > 0 ? '+' : '') + BRL.format(v || 0); }
+function celSaldo(r) {
+  const cls = r.saldo > 0 ? 'saldo-pos' : (r.saldo < 0 ? 'saldo-neg' : '');
+  return `<td class="num" title="Recuperado da base ${NUM.format(r.rec_da_base || 0)} = ${NUM.format(r.rec_risco_da_base || 0)} do risco + ${NUM.format(r.rec_perdido_da_base || 0)} da perdida (${BRL.format(r.valor_rec_da_base || 0)}/mês) − entraram em risco ${NUM.format(r.entraram || 0)} (${BRL.format(r.valor_entraram || 0)}/mês)">`
+    + `<span class="${cls}">${sinal(r.saldo)}</span> <span class="small ${clsSinal(r.valor_saldo)}">· ${sinalBRL(r.valor_saldo)}</span></td>`;
+}
+
+function renderKpis() {
+  const c = _data.cards, f = c.ficou;
+  const k = [
+    { cls:'r', label:'Carteira em risco', value:BRL.format(c.em_risco_valor_mensal),
+      sub:`${NUM.format(c.em_risco_clientes)} clientes ${_data.parcial ? 'hoje' : (variosMeses() ? 'no fim do período' : 'no fim do mês')} · valor mensal que deixou de entrar` },
+    { cls:'o', label:'Dinheiro na mesa', value:BRL.format(c.dinheiro_na_mesa),
+      sub:`em risco ${BRL.format(c.camada_a_risco)} + positivação abaixo da referência ${BRL.format(c.camada_b_positivacao)} (clientes ativos, sem contar duas vezes${_data.parcial ? `; positivação de ${MES(_data.mes_fechado)}, o último mês fechado` : ''})` },
+    { cls:'g', label:'Venda recuperada', value:BRL.format(c.venda_recuperada),
+      sub:variosMeses() ? `${NUM.format(c.recuperados)} recuperações de ${NUM.format(c.clientes_recuperados)} clientes no período`
+                        : `${NUM.format(c.recuperados)} clientes voltaram a comprar no mês` },
+    { cls:'b', label:'Recuperação que ficou', value:f && f.taxa != null ? PCT(f.taxa) : '—',
+      sub:f ? `dos ${NUM.format(f.recuperados)} recuperados em ${MES(f.anomes)}, ${NUM.format(f.ficaram)} voltaram a comprar nos 2 meses seguintes` : 'sem mês de comparação' },
+  ];
+  document.getElementById('kpis').innerHTML = k.map(x =>
+    `<div class="kpi ${x.cls}"><div class="label">${x.label}</div><div class="value">${x.value}</div><div class="sub">${x.sub}</div></div>`).join('');
+}
+
+function renderPonte() {
+  const p = _data.ponte.clientes, v = _data.ponte.valor_mensal;
+  const box = (cls, op, l, n, val) => `<div class="pt ${cls}"><div class="l">${l}</div><div class="n"><span class="op">${op}</span> ${NUM.format(n)}</div><div class="v" title="${val != null ? BRL.format(val) + ' por mês' : ''}">${val != null ? BRLC(val) : ''}</div></div>`;
+  document.getElementById('ponte').innerHTML =
+    box('', '', 'Em risco no início', p.risco_ini, v.risco_ini) +
+    box('mais', '+', 'Entraram em risco', p.entraram, v.entraram) +
+    box('menos', '−', 'Recuperados do risco', p.recuperados, v.recuperados) +
+    box('perd', '−', 'Viraram perdidos', p.viraram_perdidos, v.viraram_perdidos) +
+    box('', '=', 'Em risco no fim', p.risco_fim, v.risco_fim);
+  // Saldo do mês (João, 29/09/2026): entraram em risco − recuperados do risco. Positivo = a carteira
+  // piorou (diminuindo); negativo = avançando. "O vendedor bate o olho e já incomoda."
+  // 05/10/2026: escrito como VERBO ("cresceu 179") — o "+179" em vermelho era lido como ganho.
+  const c = _data.cards, cls = c.saldo > 0 ? 'saldo-pos' : (c.saldo < 0 ? 'saldo-neg' : '');
+  const leitura = c.saldo > 0 ? 'recuperou mais do que perdeu' : (c.saldo < 0 ? 'perdeu mais do que recuperou' : 'empatou');
+  // sem o campo (resposta antiga em cache) a faixa some em vez de mostrar um "0" enganoso
+  document.getElementById('ponteSaldo').classList.toggle('hidden', c.saldo == null);
+  document.getElementById('ponteSaldo').innerHTML =
+    `<b>Saldo de recuperação</b> <span class="n ${cls}">${sinal(c.saldo)} clientes</span>` +
+    `<span class="${clsSinal(c.saldo_valor)}">${sinalBRL(c.saldo_valor)}/mês</span>` +
+    `<span class="small">recuperados ${NUM.format(p.recuperados + p.resgatados_perdidos)} (${NUM.format(p.recuperados)} do risco + ${NUM.format(p.resgatados_perdidos)} da perdida) − entraram em risco ${NUM.format(p.entraram)} · ${leitura} · positivo = bom</span>`;
+  const recortado = _sup || _vend;
+  document.getElementById('ponteNota').innerHTML =
+    (_data.parcial ? `Posição de <b>hoje</b> (mês em curso).` : `Posição no <b>fim de ${MES(_data.mes)}</b>${variosMeses() ? `; entradas e recuperações somam os ${_data.periodo_meses.length} meses, e o mesmo cliente pode contar mais de uma vez` : ''}.`) +
+    ` Clientes e, embaixo, o <b>valor mensal</b> deles (R$ por mês; passe o mouse para o valor exato). Também voltaram <b>${NUM.format(p.resgatados_perdidos)}</b> clientes da base perdida (mais de ${_data.regua.perdido_dias} dias), que não passam pelo estoque em risco: ficam fora da ponte, mas contam no <b>saldo</b>, no card "Venda recuperada" e na coluna "Recuperado da base" (${NUM.format(p.recuperados + p.resgatados_perdidos)}). ` +
+    (recortado ? 'No recorte de time/vendedor, a ponte é da <b>base</b> (dono do cadastro); o crédito de quem recuperou está no placar.' : '');
+}
+
+// 05/10/2026 (João): o gráfico tem de mostrar o MOVIMENTO — entraram em risco × recuperados do
+// risco, mês a mês, no escopo da tela —, e não estoque (linha) × venda (barra), que são réguas que
+// não respondem "está perdendo mais cliente do que recupera?". Mesmos números da ponte de cada mês.
+let _modoSerie = 'clientes';
+function setModoSerie(m) {
+  _modoSerie = m;
+  document.getElementById('modoCli').classList.toggle('on', m === 'clientes');
+  document.getElementById('modoRs').classList.toggle('on', m === 'valor');
+  renderSerie();
+}
+
+function renderSerie() {
+  const s = _data.serie, rs = _modoSerie === 'valor';
+  const css = getComputedStyle(document.documentElement);
+  const red = css.getPropertyValue('--red').trim() || '#f87171';
+  const green = css.getPropertyValue('--green').trim() || '#34d399';
+  const acc = css.getPropertyValue('--accent').trim() || '#38bdf8';
+  const ent = s.map(x => rs ? x.valor_mensal.entraram : x.clientes.entraram);
+  // todos os recuperados (risco + perdida): a linha do saldo tem de ser a diferença das duas barras
+  const rec = s.map(x => rs ? x.valor_mensal.recuperados + (x.valor_mensal.resgatados_perdidos || 0)
+                            : x.clientes.recuperados + (x.clientes.resgatados_perdidos || 0));
+  const fmt = v => rs ? BRL.format(v) : NUM.format(v);
+  if (_chart) _chart.destroy();
+  _chart = new Chart(document.getElementById('chartSerie'), {
+    data: {
+      labels: s.map(x => MES(x.anomes)),
+      datasets: [
+        { type:'bar', label:'Entraram em risco', data:ent, backgroundColor:red + 'cc', order:2 },
+        { type:'bar', label:'Recuperados (risco + perdida)', data:rec, backgroundColor:green + 'cc', order:2 },
+        { type:'line', label:'Saldo (recuperados − entraram)', data:rec.map((v, i) => v - ent[i]),
+          borderColor:acc, backgroundColor:acc, tension:.25, order:1 },
+      ],
+    },
+    options: {
+      responsive:true, maintainAspectRatio:false, interaction:{ mode:'index', intersect:false },
+      plugins:{ tooltip:{ callbacks:{
+        label:c => `${c.dataset.label}: ${c.datasetIndex === 2 && c.parsed.y > 0 ? '+' : ''}${fmt(c.parsed.y)}${rs ? '/mês' : ''}`,
+        footer:items => {
+          const i = items[0].dataIndex, x = s[i], v = rec[i] - ent[i];
+          return [`${NUM.format(x.clientes.recuperados)} do risco + ${NUM.format(x.clientes.resgatados_perdidos || 0)} da perdida`,
+                  `Saldo do mês: ${v > 0 ? 'recuperou mais do que perdeu' : (v < 0 ? 'perdeu mais do que recuperou' : 'empatou')}`,
+                  `Em risco no fim: ${NUM.format(x.clientes.risco_fim)} clientes · ${BRL.format(x.valor_mensal.risco_fim)}/mês`,
+                  `Venda feita aos recuperados: ${BRL.format(x.venda_recuperada)}`];
+        } } } },
+      scales:{ y:{ grace:'8%', ticks:{ callback:v => rs ? BRL.format(v) : NUM.format(v) } } },
+    },
+  });
+}
+
+function linhaPlacar(r, id, nome, drill) {
+  return `<tr class="${drill ? 'click' : ''}" ${drill ? `onclick="${drill}(${id})"` : ''}>
+    <td>${esc(nome)}</td>
+    <td class="num">${NUM.format(r.em_risco)}</td>
+    <td class="num">${BRL.format(r.valor_em_risco)}</td>
+    <td class="num">${BRL.format(r.potencial_positivacao || 0)}</td>
+    <td class="num">${NUM.format(r.entraram || 0)} <span class="small">· ${BRL.format(r.valor_entraram || 0)}/mês</span></td>
+    <td class="num">${NUM.format(r.rec_da_base)} <span class="small">· ${BRL.format(r.venda_rec_da_base)}</span>
+      <div class="small">${NUM.format(r.rec_risco_da_base || 0)} do risco${r.rec_perdido_da_base ? ' + ' + NUM.format(r.rec_perdido_da_base) + ' da perdida' : ''}</div></td>
+    <td class="num">${NUM.format(r.rec_por_ele)} <span class="small">· ${BRL.format(r.venda_rec_por_ele)}</span></td>
+    <td class="num">${NUM.format(r.rec_de_outra_base)}</td>
+    <td class="num">${NUM.format(r.rec_por_outros || 0)}</td>
+    ${celSaldo(r)}
+  </tr>`;
+}
+
+function renderPlacar() {
+  const times = _data.times;
+  document.getElementById('cardTimes').classList.toggle('hidden', !times.length || !!_sup || !!_vend);
+  document.getElementById('timesBody').innerHTML = times.map(t => linhaPlacar(t, t.codsupervisor, t.nome,
+    t.codsupervisor == null ? null : 'irTime')).join('');
+  let rcas = _data.rcas;
+  if (_sup) rcas = rcas.filter(r => String(r.codsupervisor) === _sup);
+  const mostrarRcas = !!_sup || !times.length;
+  document.getElementById('cardRcas').classList.toggle('hidden', !mostrarRcas || !rcas.length);
+  document.getElementById('rcasTitulo').textContent = 'Vendedores' + (_sup ? ' do time' : '');
+  document.getElementById('rcasBody').innerHTML = rcas.map(r => linhaPlacar(r, r.codusur, r.nome, _vend ? null : 'irVendedor')).join('');
+}
+
+function setPlano(v) { _plano = v; carregarLista(); }
+
+function setLista(t) {
+  _lista = t;
+  document.getElementById('tabRisco').classList.toggle('on', t === 'risco');
+  document.getElementById('tabRec').classList.toggle('on', t === 'recuperados');
+  carregarLista();
+}
+
+async function carregarLista() {
+  document.getElementById('selPlano').value = _plano;
+  const j = await fetchJSON('/api/recuperacao/listas?' + qs({ tipo:_lista, plano:_plano }));
+  const filtroTxt = _plano ? ` · filtro de plano: ${document.getElementById('selPlano').selectedOptions[0].textContent.trim()}` : '';
+  const head = document.getElementById('listaHead'), body = document.getElementById('listaBody');
+  if (_lista === 'risco') {
+    document.getElementById('listaInfo').textContent =
+      `${NUM.format(j.total)} clientes em risco em ${j.hoje.split('-').reverse().join('/')} (hoje${_data.parcial ? '' : ` — a ponte acima é a posição no fim de ${MES(_data.mes)}`}) — ordem: valor mensal × chance de voltar no mês (61–90 d: 32,5% · 91–180 d: 15,2% · 181–365 d: 4,6%)` +
+      filtroTxt + (j.total > j.rows.length ? ` · mostrando ${j.rows.length}; o CSV traz todos` : '');
+    head.innerHTML = `<tr><th>Cliente</th><th>Cidade</th><th>Dono (cadastro)</th><th class="num">Última compra</th><th class="num">Dias</th><th class="num">Ciclo</th><th class="num">Valor mensal</th><th class="num">Chance</th><th>Telefone</th><th>Plano</th></tr>`;
+    body.innerHTML = j.rows.map(r => `<tr>
+      <td>${esc(r.cliente)} <span class="small">#${r.codcli}</span></td>
+      <td>${esc(r.cidade || '')}${r.uf ? '/' + esc(r.uf) : ''}</td>
+      <td>${esc(r.dono_nome)}</td>
+      <td class="num">${r.ultima_compra.split('-').reverse().join('/')}</td>
+      <td class="num">${NUM.format(r.dias)} ${r.inativo_erp ? '<span class="tag r" title="O ERP já marcou como inativo (91+ dias)">ERP</span>' : ''}</td>
+      <td class="num">${r.ciclo ?? '—'}</td>
+      <td class="num">${BRL.format(r.valor_mensal)}</td>
+      <td class="num">${PCT(r.chance_volta)}</td>
+      <td>${esc(r.telefone || '')}</td>
+      <td>${window.PlanoCliente ? PlanoCliente.selo(r.codcli, r.plano, r.cliente) : ''}</td></tr>`).join('');
+  } else {
+    document.getElementById('listaInfo').textContent =
+      `${NUM.format(j.total)} clientes recuperados ${variosMeses() ? `de ${MES(j.periodo_meses[0])} a ${MES(j.mes)} (uma linha por cliente; ×N = voltou N vezes)` : `em ${MES(j.mes)}`}` + filtroTxt + (j.total > j.rows.length ? ` · mostrando ${j.rows.length}; o CSV traz todos` : '');
+    head.innerHTML = `<tr><th>Cliente</th><th>Cidade</th><th>Dono (cadastro)</th><th>Quem vendeu</th><th class="num">Voltou de</th><th class="num">Dias parado</th><th class="num">Valor mensal</th><th class="num">Venda ${rotPer()}</th><th title="Recuperado: o acompanhamento que levou à compra fica em 'anteriores'">Plano</th></tr>`;
+    body.innerHTML = j.rows.map(r => `<tr>
+      <td>${esc(r.cliente)} <span class="small">#${r.codcli}</span></td>
+      <td>${esc(r.cidade || '')}${r.uf ? '/' + esc(r.uf) : ''}</td>
+      <td>${esc(r.dono_nome)}</td>
+      <td>${esc(r.vendedores_nomes.join(', '))} ${r.de_outra_base ? '<span class="tag" title="Quem vendeu não é o dono do cadastro">outra base</span>' : ''}</td>
+      <td class="num">${r.recuperado_de === 'perdido' ? 'perdido' : 'risco'}${r.vezes > 1 ? ` <span class="small">×${r.vezes}</span>` : ''}</td>
+      <td class="num">${NUM.format(r.dias_parado)}</td>
+      <td class="num">${BRL.format(r.valor_mensal)}</td>
+      <td class="num">${BRL.format(r.venda_mes)}</td>
+      <td>${window.PlanoCliente ? PlanoCliente.selo(r.codcli, r.plano, r.cliente) : ''}</td></tr>`).join('');
+  }
+}
+
+function exportarLista() {
+  window.location.href = '/api/recuperacao/listas/csv?' + qs({ tipo:_lista, plano:_plano });
+}
+
+carregar();
+</script>
+</body>
+</html>

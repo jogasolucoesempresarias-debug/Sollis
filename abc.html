@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Curva ABC</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
+<script src="/static/fetch-resiliente.js"></script>
+<link rel="stylesheet" href="/static/tooltips.css">
+<script defer src="/static/tooltips.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<script src="/static/chart-tema.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .dashboard { padding: 24px; max-width: 1600px; margin: 0 auto; }
+  .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 14px; }
+  .top-bar .brand { display: flex; align-items: center; gap: 12px; }
+  .top-bar .brand .mark { width: 36px; height: 36px; border-radius: 8px; background: linear-gradient(135deg, var(--accent), var(--accent2)); display: flex; align-items: center; justify-content: center; font-weight: 700; color: var(--sobre-accent); font-size: 1.05rem; }
+  .top-bar h1 { font-size: 1.3rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .btn-sm { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-weight: 500; font-size: 0.78rem; border-radius: 7px; cursor: pointer; transition: all 0.15s; text-decoration: none; display: inline-block; font-family: inherit; }
+  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+
+  .regua { margin-bottom: 10px; color: var(--text-dim); font-size: 0.78rem; line-height: 1.45; }
+  .regua strong { color: var(--text); }
+  .aviso { background: rgba(var(--yellow-rgb), 0.12); border: 1px solid rgba(var(--yellow-rgb), 0.45); color: var(--yellow); border-radius: 9px; padding: 9px 14px; font-size: 0.78rem; margin-bottom: 12px; }
+
+  .filtros-card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 12px 16px; margin-bottom: 12px; display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+  .ff label { display: block; font-size: 0.66rem; color: var(--text-dim); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
+  .ff input, .ff select { padding: 7px 10px; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 0.82rem; min-width: 150px; font-family: inherit; }
+  .ff input:focus, .ff select:focus { outline: none; border-color: var(--accent); }
+  .busca-wrap { flex: 1.4; min-width: 260px; }
+  .busca-wrap > label { color: var(--accent); }
+  .busca-wrap input { width: 100%; padding: 11px 14px 11px 40px; border-radius: 9px; font-size: 0.9rem;
+    background: var(--surface2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E") no-repeat 13px center; }
+  .busca-wrap input:focus { box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.16); }
+
+  .kpi-grid { display: grid; gap: 12px; grid-template-columns: repeat(4, 1fr); margin-bottom: 12px; }
+  @media (max-width: 900px) { .kpi-grid { grid-template-columns: repeat(2,1fr); } }
+  .kpi-card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 14px 16px; position: relative; }
+  .kpi-card.sel { cursor: pointer; transition: border-color 0.15s, transform 0.15s; }
+  .kpi-card.sel:hover { border-color: var(--accent); }
+  .kpi-card.sel.active { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.16); }
+  .kpi-card .label { font-size: 0.64rem; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
+  .kpi-card .value { font-size: 1.5rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+  .kpi-card .sub { font-size: 0.72rem; color: var(--text-dim); margin-top: 4px; }
+  .cl { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; font-weight: 700; font-size: 0.72rem; font-family: 'JetBrains Mono', monospace; }
+  .cl-A { background: rgba(var(--green-rgb), 0.18); color: var(--green); }
+  .cl-B { background: rgba(var(--yellow-rgb), 0.18); color: var(--yellow); }
+  .cl-C { background: rgba(var(--red-rgb), 0.14); color: var(--red); }
+  .kpi-card.sem-cor .cl { background: var(--surface2); color: var(--text-dim); }
+  .kpi-card .sub .mg { color: var(--text); font-weight: 600; }
+  .periodo-sel { display: flex; gap: 4px; align-self: flex-end; }
+  .periodo-sel .chip { padding: 6px 11px; border-radius: 6px; }
+  td.num .neg { color: var(--red); }
+
+  .chart-card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 14px 16px; margin-bottom: 12px; }
+  .chart-card h3 { font-size: 0.8rem; font-weight: 600; margin-bottom: 4px; }
+  .chart-card .sub { font-size: 0.72rem; color: var(--text-dim); margin-bottom: 8px; }
+  .chart-wrap { position: relative; height: 240px; }
+
+  .table-card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; overflow: hidden; }
+  .table-info { padding: 10px 14px; font-size: 0.78rem; color: var(--text-dim); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .table-scroll { overflow-x: auto; max-height: 62vh; overflow-y: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.8rem; white-space: nowrap; }
+  thead th { position: sticky; top: 0; background: var(--surface2); padding: 9px 12px; text-align: left; font-weight: 600; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-dim); border-bottom: 1px solid var(--border); z-index: 2; }
+  thead th.num, td.num { text-align: right; }
+  thead th.th-sort { cursor: pointer; user-select: none; }
+  thead th.th-sort:hover, thead th.th-sort.on { color: var(--accent); }
+  td { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  tbody tr.clickable { cursor: pointer; }
+  tbody tr:hover { background: rgba(var(--accent-rgb), 0.05); }
+  td.num { font-family: 'JetBrains Mono', monospace; }
+  .cod { font-family: 'JetBrains Mono', monospace; color: var(--text-dim); font-size: 0.72rem; }
+  .bar { height: 4px; background: var(--surface2); border-radius: 2px; margin-top: 4px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { padding: 5px 11px; border-radius: 14px; border: 1px solid var(--border); cursor: pointer; font-size: 0.74rem; color: var(--text-dim); user-select: none; transition: all 0.12s; background: transparent; }
+  .chip:hover { border-color: var(--accent); color: var(--text); }
+  .chip.active { background: var(--accent); color: var(--sobre-accent); font-weight: 600; border-color: var(--accent); }
+
+  .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 60vh; gap: 14px; }
+  .hidden { display: none !important; }
+  .btn-export { padding: 7px 14px; background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--sobre-accent); border: none; border-radius: 7px; cursor: pointer; font-weight: 700; font-size: 0.8rem; font-family: inherit; }
+
+  .side-panel { position: fixed; top: 0; right: 0; bottom: 0; width: 480px; max-width: 92vw; background: var(--surface); border-left: 1px solid var(--border); transform: translateX(100%); transition: transform 0.25s; box-shadow: -10px 0 30px rgba(var(--sombra-rgb), 0.4); z-index: 1000; display: flex; flex-direction: column; }
+  .side-panel.open { transform: translateX(0); }
+  .side-head { padding: 16px 18px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .side-head h2 { font-size: 1rem; font-weight: 700; }
+  .side-head button { background: none; border: none; color: var(--text-dim); font-size: 1.3rem; cursor: pointer; }
+  .side-body { flex: 1; overflow-y: auto; padding: 18px; }
+  .side-body h4 { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim); margin: 14px 0 8px; }
+  .mini-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .mini-kpis div { background: var(--surface2); border-radius: 8px; padding: 8px 10px; }
+  .mini-kpis .l { font-size: 0.62rem; color: var(--text-dim); text-transform: uppercase; }
+  .mini-kpis .v { font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 0.95rem; }
+  .backdrop { position: fixed; inset: 0; background: rgba(var(--bg-rgb), 0.6); z-index: 999; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  .backdrop.show { opacity: 1; pointer-events: auto; }
+</style>
+</head>
+<body data-page="abc">
+
+<div id="loading" class="loading-screen">
+  <img src="/static/joga-loader.svg" alt="JOGA" width="78" height="78" style="object-fit: contain;">
+  <div style="color: var(--text-dim); font-size: 0.85rem;">Montando a curva ABC…</div>
+</div>
+
+<div id="app" class="dashboard hidden">
+  <div class="top-bar" data-joga-header data-titulo="Curva ABC"></div>
+  <script src="/static/joga-header.js"></script>
+
+  <div class="regua" id="regua">
+    <strong id="r_escopo">Seu time</strong> — produtos ranqueados pela <strong>venda líquida</strong> · <strong id="r_periodo">últimos 12 meses</strong>
+    (régua de <strong>quem vendeu</strong>). Classe <strong>A</strong> = itens que fazem 80% da venda · <strong>B</strong> = até 95% · <strong>C</strong> = a cauda.
+    Margem = lucro ÷ venda líquida no período. <span id="r_aviso_janela"></span> <span id="r_aviso_cliente"></span>
+    Clique num cartão ou na classe para filtrar; clique no produto para ver a série no time.
+  </div>
+  <div id="avisoAmostra" class="aviso hidden"></div>
+
+  <div class="filtros-card">
+    <div class="ff busca-wrap">
+      <label>Buscar produto (nome ou código)</label>
+      <input id="f_busca" placeholder="ex: embalagem, isopor, 48957…" autocomplete="off" oninput="onFiltroTela()">
+    </div>
+    <div class="ff">
+      <label>Departamento</label>
+      <select id="f_depto" onchange="onFiltroTela()"><option value="">Todos</option></select>
+    </div>
+    <div class="ff">
+      <label>Fornecedor</label>
+      <input list="dl_fornec" id="f_fornec" placeholder="Todos · digite" autocomplete="off" onchange="onFiltroTela()">
+      <datalist id="dl_fornec"></datalist>
+    </div>
+    <div class="ff scope-filtro hidden">
+      <label>Supervisor (time)</label>
+      <input list="dl_sup" id="filt_sup" placeholder="Todos · digite" autocomplete="off" onchange="onSupChange()">
+      <datalist id="dl_sup"></datalist>
+    </div>
+    <div class="ff scope-filtro hidden">
+      <label>Vendedor</label>
+      <input list="dl_vend" id="filt_vend" placeholder="Todos · digite" autocomplete="off" onchange="onVendChange()">
+      <datalist id="dl_vend"></datalist>
+    </div>
+    <div class="ff">
+      <label>Cliente</label>
+      <input list="dl_cli" id="filt_cli" placeholder="Todos · nome ou código" autocomplete="off" oninput="onCliInput()" onchange="onCliChange()">
+      <datalist id="dl_cli"></datalist>
+    </div>
+    <div class="ff">
+      <label>Período</label>
+      <div class="periodo-sel" id="periodo_sel">
+        <span class="chip active" data-periodo="12m" onclick="setPeriodo('12m')">12 meses</span>
+        <span class="chip" data-periodo="6m" onclick="setPeriodo('6m')">6 meses</span>
+        <span class="chip" data-periodo="3m" onclick="setPeriodo('3m')">3 meses</span>
+        <span class="chip" data-periodo="mes_atual" onclick="setPeriodo('mes_atual')">Mês atual</span>
+      </div>
+    </div>
+    <div class="ff" style="align-self:flex-end;">
+      <button id="btnLimpar" class="btn-sm" style="display:none;" onclick="limparTudo()">Limpar filtros</button>
+    </div>
+  </div>
+  <div id="escopoInfo" class="hidden" style="margin:-4px 0 12px;font-size:0.76rem;color:var(--accent);"></div>
+
+  <div class="kpi-grid">
+    <div class="kpi-card sel" data-classe="A" onclick="toggleClasse('A')">
+      <div class="label"><span class="cl cl-A">A</span> Carro-chefe</div>
+      <div class="value" id="k_A">—</div>
+      <div class="sub" id="k_A_sub">&nbsp;</div>
+    </div>
+    <div class="kpi-card sel" data-classe="B" onclick="toggleClasse('B')">
+      <div class="label"><span class="cl cl-B">B</span> Intermediários</div>
+      <div class="value" id="k_B">—</div>
+      <div class="sub" id="k_B_sub">&nbsp;</div>
+    </div>
+    <div class="kpi-card sel" data-classe="C" onclick="toggleClasse('C')">
+      <div class="label"><span class="cl cl-C">C</span> Cauda</div>
+      <div class="value" id="k_C">—</div>
+      <div class="sub" id="k_C_sub">&nbsp;</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Concentração</div>
+      <div class="value" id="k_conc">—</div>
+      <div class="sub" id="k_conc_sub">dos itens fazem 80% da venda</div>
+    </div>
+  </div>
+
+  <div class="chart-card">
+    <h3>Curva de Pareto</h3>
+    <div class="sub">Eixo X = posição no ranking · linha = % acumulado da venda · faixas = classe · tracejadas = cortes 80% e 95%</div>
+    <div class="chart-wrap"><canvas id="chartPareto"></canvas></div>
+  </div>
+
+  <div class="table-card">
+    <div class="table-info">
+      <span id="tbl_info">—</span>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <div class="chips" id="chipsClasse">
+          <span class="chip" data-classe="A" onclick="toggleClasse('A')">A</span>
+          <span class="chip" data-classe="B" onclick="toggleClasse('B')">B</span>
+          <span class="chip" data-classe="C" onclick="toggleClasse('C')">C</span>
+        </div>
+        <button class="btn-export" onclick="exportar('csv')" style="padding:5px 11px;font-size:0.74rem;">⬇ CSV</button>
+        <button class="btn-export" onclick="exportar('pdf')" style="padding:5px 11px;font-size:0.74rem;">⬇ PDF</button>
+      </div>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr>
+          <th class="num th-sort" data-col="rank" onclick="ordenar('rank')">#</th>
+          <th>Classe</th>
+          <th class="th-sort" data-col="descricao" onclick="ordenar('descricao')">Produto</th>
+          <th class="th-sort" data-col="depto_nome" onclick="ordenar('depto_nome')">Departamento</th>
+          <th class="th-sort" data-col="fornec_nome" onclick="ordenar('fornec_nome')">Fornecedor</th>
+          <th class="num th-sort" data-col="venda" onclick="ordenar('venda')"><span id="th_venda">Venda 12m</span></th>
+          <th class="num th-sort" data-col="pct" onclick="ordenar('pct')">% venda</th>
+          <th class="num th-sort" data-col="pct_acum" onclick="ordenar('pct_acum')">% acum.</th>
+          <th class="num th-sort" data-col="margem" onclick="ordenar('margem')" title="Lucro total ÷ venda líquida do item no período (ponderada, não média de meses)">Margem</th>
+          <th class="num th-sort col-cli" data-col="clientes" onclick="ordenar('clientes')">Clientes</th>
+        </tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div id="backdrop" class="backdrop" onclick="fecharDrill()"></div>
+<aside id="drill" class="side-panel">
+  <div class="side-head">
+    <div>
+      <h2 id="d_titulo">—</h2>
+      <div id="d_meta" style="font-size:0.74rem;color:var(--text-dim);font-family:'JetBrains Mono',monospace;margin-top:3px;">—</div>
+    </div>
+    <button onclick="fecharDrill()">×</button>
+  </div>
+  <div class="side-body" id="d_body"></div>
+</aside>
+
+<script>
+const BRL  = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+const BRLk = v => (v >= 1e6 ? (v/1e6).toFixed(1).replace('.', ',') + ' mi' : v >= 1e3 ? (v/1e3).toFixed(0) + ' mil' : String(Math.round(v)));
+const NUM  = new Intl.NumberFormat('pt-BR');
+const PCT1 = v => (v == null ? '—' : v.toFixed(1).replace('.', ',') + '%');
+const PCT2 = v => (v == null ? '—' : v.toFixed(2).replace('.', ',') + '%');
+const MESES = ['','Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+Chart.defaults.font.family = "'DM Sans', sans-serif";
+
+let _role = null;
+let _data = null;            // payload do /api/abc (escopo atual)
+let _rows = [];              // linhas classificadas (escopo inteiro)
+let _classes = new Set();    // filtro de classe ativo (vazio = todas)
+let _sort = { col: 'rank', dir: 'asc' };
+let _chart = null;
+let _periodo = '12m';        // 12m | 6m | 3m | mes_atual — a curva é o Pareto DA JANELA
+let _me = null;
+
+function setPeriodo(p) {
+  if (p === _periodo) return;
+  _periodo = p;
+  document.querySelectorAll('#periodo_sel .chip').forEach(el => el.classList.toggle('active', el.dataset.periodo === p));
+  carregar();
+}
+
+// ── escopo (só admin/viewer) — mesmo mecanismo do Radar ──
+let _supMap = {}, _vendMap = {}, _supSel = '', _vendSel = '';
+// ── cliente (todo papel) — ESCOPO, como time/vendedor: a curva do cliente é recalculada no servidor.
+// Type-ahead pelo /api/_internal/clientes-busca (o mesmo do Mix e do Radar, já dentro do RBAC).
+let _cliSel = '', _cliTimer = null, _cliNomes = {};
+function extrairCodigo(v) {
+  if (!v) return '';
+  const m = String(v).match(/\((\d+)\)\s*$/);
+  if (m) return m[1];
+  if (/^\d+$/.test(String(v).trim())) return String(v).trim();
+  return '';
+}
+function _scopeQS() {
+  let qs = '&periodo=' + _periodo;
+  if (_vendSel) qs += '&vendedor=' + _vendSel;
+  else if (_supSel) qs += '&supervisor=' + _supSel;
+  if (_cliSel) qs += '&codcli=' + _cliSel;
+  return qs;
+}
+function onCliInput() {
+  const el = document.getElementById('filt_cli');
+  const q = el.value.trim();
+  clearTimeout(_cliTimer);
+  if (q.length < 2 || extrairCodigo(q)) return;          // já é uma escolha "NOME (cod)" ou código puro
+  _cliTimer = setTimeout(async () => {
+    try {
+      const d = await fetchJSON('/api/_internal/clientes-busca?limit=15&q=' + encodeURIComponent(q));
+      const lista = d.clientes || [];
+      lista.forEach(c => { _cliNomes[c.codcli] = c.cliente; });
+      document.getElementById('dl_cli').innerHTML = lista
+        .map(c => `<option value="${c.cliente} (${c.codcli})">${c.cidade || '—'}/${c.uf || '—'} · ${c.vendedor || '—'}</option>`).join('');
+    } catch (e) { /* type-ahead nunca derruba a tela */ }
+  }, 250);
+}
+function onCliChange() {
+  const el = document.getElementById('filt_cli');
+  const novo = extrairCodigo(el.value);
+  if (!el.value.trim()) { if (_cliSel) { _cliSel = ''; carregar(); } return; }
+  if (!novo || novo === _cliSel) return;                   // texto solto (sem escolher) não dispara
+  _cliSel = novo;
+  carregar();
+}
+async function loadScopeMaps() {
+  // Admin/viewer: empresa inteira. SUPERVISOR: só os times dele (Time aparece se tiver mais de um)
+  // e os RCAs desses times — estreita o próprio escopo, nunca amplia (o servidor ignora o resto).
+  const isAdmin = _role === 'admin' || _role === 'viewer';
+  const meusTimes = (_me && Array.isArray(_me.codsupervisores)) ? _me.codsupervisores.map(String) : [];
+  if (!isAdmin && !(_role === 'supervisor' && meusTimes.length)) return;
+  document.querySelectorAll('.scope-filtro').forEach(el => el.classList.remove('hidden'));
+  if (!isAdmin && meusTimes.length < 2) document.getElementById('filt_sup').closest('.scope-filtro').classList.add('hidden');
+  try {
+    const [vs, ss] = await Promise.all([fetchJSON('/api/_internal/vendedores-map'), fetchJSON('/api/_internal/supervisores-map')]);
+    _vendMap = vs.vendedores || {};
+    _supMap = ss.supervisores || {};
+    if (!isAdmin) {
+      _supMap = Object.fromEntries(Object.entries(_supMap).filter(([cs]) => meusTimes.includes(cs)));
+      _vendMap = Object.fromEntries(Object.entries(_vendMap).filter(([_, v]) => meusTimes.includes(String(v.codsupervisor))));
+    }
+    document.getElementById('dl_sup').innerHTML = Object.entries(_supMap)
+      .sort((a, b) => (a[1].nome || '').localeCompare(b[1].nome || ''))
+      .map(([cs, v]) => `<option value="${v.nome} (${cs})">`).join('');
+    repopularVendDatalist();
+  } catch (e) { console.warn('scope maps:', e); }
+}
+function repopularVendDatalist() {
+  document.getElementById('dl_vend').innerHTML = Object.entries(_vendMap)
+    .filter(([_, v]) => !_supSel || String(v.codsupervisor) === _supSel)
+    .sort((a, b) => (a[1].nome || '').localeCompare(b[1].nome || ''))
+    .map(([cu, v]) => `<option value="${v.nome} (${cu})">`).join('');
+}
+function onSupChange() {
+  _supSel = extrairCodigo(document.getElementById('filt_sup').value);
+  if (_vendSel && _supSel) {
+    const v = _vendMap[_vendSel];
+    if (!v || String(v.codsupervisor) !== _supSel) { _vendSel = ''; document.getElementById('filt_vend').value = ''; }
+  }
+  repopularVendDatalist();
+  carregar();
+}
+function onVendChange() { _vendSel = extrairCodigo(document.getElementById('filt_vend').value); carregar(); }
+
+// ── filtros de TELA (classe/depto/fornecedor/busca) — os mesmos viajam no export ──
+function filtrosTela() {
+  return {
+    busca: document.getElementById('f_busca').value.trim().toLowerCase(),
+    codepto: document.getElementById('f_depto').value,
+    codfornec: extrairCodigo(document.getElementById('f_fornec').value),
+    classes: _classes,
+  };
+}
+function filtroQS() {
+  const f = filtrosTela();
+  let qs = '';
+  if (f.classes.size) qs += '&classe=' + [...f.classes].sort().join(',');
+  if (f.codepto) qs += '&codepto=' + encodeURIComponent(f.codepto);
+  if (f.codfornec) qs += '&codfornec=' + f.codfornec;
+  if (f.busca) qs += '&busca=' + encodeURIComponent(f.busca);
+  return qs;
+}
+function codStr(v) { if (v == null) return ''; const n = Number(v); return Number.isFinite(n) && n === Math.trunc(n) ? String(n) : String(v); }
+function aplicarFiltros(rows) {
+  const f = filtrosTela();
+  return rows.filter(r =>
+    (!f.classes.size || f.classes.has(r.classe)) &&
+    (!f.codepto || codStr(r.codepto) === codStr(f.codepto)) &&
+    (!f.codfornec || codStr(r.codfornec) === f.codfornec) &&
+    (!f.busca || (r.descricao || '').toLowerCase().includes(f.busca) || String(r.codprod) === f.busca));
+}
+function onFiltroTela() { renderTabela(); atualizarBotaoLimpar(); }
+function toggleClasse(c) {
+  if (_classes.has(c)) _classes.delete(c); else _classes.add(c);
+  document.querySelectorAll('[data-classe]').forEach(el => el.classList.toggle('active', _classes.has(el.dataset.classe)));
+  onFiltroTela();
+}
+function limparTudo() {
+  _classes.clear();
+  document.querySelectorAll('[data-classe]').forEach(el => el.classList.remove('active'));
+  ['f_busca', 'f_fornec', 'filt_sup', 'filt_vend', 'filt_cli'].forEach(id => { document.getElementById(id).value = ''; });
+  document.getElementById('f_depto').value = '';
+  const tinhaEscopo = _supSel || _vendSel || _cliSel;
+  _supSel = ''; _vendSel = ''; _cliSel = '';
+  repopularVendDatalist();
+  if (tinhaEscopo) carregar(); else onFiltroTela();
+}
+function atualizarBotaoLimpar() {
+  const f = filtrosTela();
+  const ativo = f.classes.size || f.busca || f.codepto || f.codfornec || _supSel || _vendSel || _cliSel;
+  document.getElementById('btnLimpar').style.display = ativo ? '' : 'none';
+}
+
+async function loadMe() { try { _me = await fetchJSON('/api/me'); _role = _me.role; } catch (e) {} }
+
+// ── carga principal ──
+async function carregar() {
+  document.getElementById('tbl_info').textContent = 'Carregando…';
+  try {
+    _data = await fetchJSON('/api/abc?x=1' + _scopeQS());
+    _rows = _data.rows || [];
+  } catch (e) {
+    document.getElementById('tbl_info').textContent = 'Erro ao montar a curva.';
+    return;
+  }
+  document.getElementById('r_escopo').textContent = _data.escopo || 'Seu time';
+  const per = _data.periodo || { rotulo: 'últimos 12 meses', curto: '12m', tok: '12m' };
+  document.getElementById('r_periodo').textContent = per.rotulo;
+  document.getElementById('r_aviso_janela').textContent = per.tok === '12m' ? '' :
+    '⚠ A classe A/B/C é relativa à janela: um item A em 12 meses pode ser B ou C aqui.' + (per.tok === 'mes_atual' ? ' Mês parcial.' : '');
+  document.getElementById('th_venda').textContent = 'Venda ' + per.curto;
+  const info = document.getElementById('escopoInfo');
+  if (_supSel || _vendSel || _cliSel) { info.textContent = '▣ ' + _data.escopo; info.classList.remove('hidden'); }
+  else info.classList.add('hidden');
+  // cliente ativo: a régua declara o que a curva é (não é o aviso amarelo de amostra — aqui poucos
+  // itens é o normal) e a coluna "Clientes" some (seria sempre 1).
+  document.getElementById('r_aviso_cliente').textContent = (_data.regua && _data.regua.cliente) ? '· ' + _data.regua.cliente + '.' : '';
+  document.querySelectorAll('.col-cli').forEach(el => el.classList.toggle('hidden', !!_cliSel));
+
+  const av = document.getElementById('avisoAmostra');
+  if (_data.amostra_ok === false) {
+    av.textContent = '⚠ Curva pouco confiável neste escopo: ' + _data.amostra_motivo + '. Com poucos itens ou pouca venda, a classe A/B/C não orienta decisão.';
+    av.classList.remove('hidden');
+  } else av.classList.add('hidden');
+  document.querySelectorAll('.kpi-card.sel').forEach(el => el.classList.toggle('sem-cor', _data.amostra_ok === false));
+
+  renderKpis();
+  popularFiltros();
+  try { renderPareto(); } catch (e) { console.warn('pareto:', e); }   // gráfico nunca derruba a tabela
+  renderTabela();
+  atualizarBotaoLimpar();
+}
+
+function renderKpis() {
+  const r = _data.resumo, c = r.classes;
+  for (const k of ['A', 'B', 'C']) {
+    document.getElementById('k_' + k).textContent = NUM.format(c[k].qt) + ' itens';
+    document.getElementById('k_' + k + '_sub').innerHTML =
+      `${BRL.format(c[k].venda)} · ${PCT1(c[k].pct_venda)} da venda · margem <span class="mg">${PCT1(c[k].margem)}</span>`;
+  }
+  document.getElementById('k_conc').textContent = PCT1(r.concentracao_pct_itens);
+  document.getElementById('k_conc_sub').textContent = `${NUM.format(c.A.qt)} de ${NUM.format(r.total_produtos)} itens fazem 80% de ${BRL.format(r.total_venda)}`
+    + (r.margem != null ? ` · margem do escopo ${PCT1(r.margem)}` : '');
+}
+
+function popularFiltros() {
+  // departamentos e fornecedores do ESCOPO (derivados das linhas — sem query)
+  const deptos = new Map(), fornecs = new Map();
+  _rows.forEach(r => {
+    if (r.codepto != null) deptos.set(codStr(r.codepto), r.depto_nome || ('Depto ' + codStr(r.codepto)));
+    if (r.codfornec != null) fornecs.set(codStr(r.codfornec), r.fornec_nome || ('Fornec ' + codStr(r.codfornec)));
+  });
+  const selD = document.getElementById('f_depto'); const atualD = selD.value;
+  selD.innerHTML = '<option value="">Todos</option>' + [...deptos.entries()]
+    .sort((a, b) => a[1].localeCompare(b[1])).map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
+  if ([...deptos.keys()].includes(atualD)) selD.value = atualD;
+  document.getElementById('dl_fornec').innerHTML = [...fornecs.entries()]
+    .sort((a, b) => a[1].localeCompare(b[1])).map(([c, n]) => `<option value="${n} (${c})">`).join('');
+}
+
+function renderPareto() {
+  // Curva de Pareto INTEIRA (rank × % acumulado), com as faixas A/B/C pintadas — é o que mostra
+  // "X% dos itens fazem 80% da venda". Amostra ≤ 600 pontos (mantendo as fronteiras) p/ render leve.
+  const n = _rows.length;
+  if (_chart) { _chart.destroy(); _chart = null; }
+  if (!n) return;
+  const passo = Math.max(1, Math.ceil(n / 600));
+  const idx = [];
+  for (let i = 0; i < n; i += passo) idx.push(i);
+  const fimA = _rows.findLastIndex(r => r.classe === 'A'), fimB = _rows.findLastIndex(r => r.classe === 'B');
+  [fimA, fimB, n - 1].forEach(k => { if (k >= 0 && !idx.includes(k)) idx.push(k); });
+  idx.sort((a, b) => a - b);
+  const pts = idx.map(i => ({ x: i + 1, y: _rows[i].pct_acum, r: _rows[i] }));
+  const seg = cls => pts.map(p => (p.r.classe === cls ? p.y : null));
+  // a fronteira entra nas DUAS séries vizinhas para a linha não ter buraco
+  const segA = seg('A'), segB = seg('B'), segC = seg('C');
+  const iA = pts.findIndex(p => p.x === fimA + 1), iB = pts.findIndex(p => p.x === fimB + 1);
+  if (iA >= 0 && iA + 1 < pts.length) segB[iA] = pts[iA].y;
+  if (iB >= 0 && iB + 1 < pts.length) segC[iB] = pts[iB].y;
+  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const dim = css('--text-dim') || '#94a3b8';
+  const ds = (label, data, rgb) => ({ label, data, borderColor: `rgb(${rgb})`, backgroundColor: `rgba(${rgb},0.18)`, fill: 'origin', borderWidth: 2, pointRadius: 0, tension: 0.15, spanGaps: false });
+  document.getElementById('chartPareto').parentElement.previousElementSibling.previousElementSibling.textContent =
+    `Curva de Pareto — ${NUM.format(n)} produtos do escopo`;
+  document.getElementById('chartPareto').parentElement.previousElementSibling.textContent =
+    `Eixo X = posição no ranking · linha = % acumulado da venda · faixas = classe A (até o ${NUM.format(fimA + 1)}º), B (até o ${NUM.format(fimB + 1)}º), C · tracejadas = cortes 80% e 95%`;
+  _chart = new Chart(document.getElementById('chartPareto'), {
+    type: 'line',
+    data: { labels: pts.map(p => p.x), datasets: [
+      ds('A', segA, css('--green-rgb') || '52,211,153'),
+      ds('B', segB, css('--yellow-rgb') || '251,191,36'),
+      ds('C', segC, css('--red-rgb') || '248,113,113'),
+    ] },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'index', intersect: false },
+      onClick: (ev, els) => { if (els.length) abrirProduto(pts[els[0].index].r.codprod); },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: {
+          title: items => { const p = pts[items[0].dataIndex]; return `#${p.x} · ${p.r.codprod} · ${p.r.descricao}`; },
+          label: c => c.parsed.y == null ? null : `classe ${c.dataset.label} · ${PCT1(c.parsed.y)} acumulado · ${BRL.format(pts[c.dataIndex].r.venda)}`,
+        } },
+      },
+      scales: {
+        x: { title: { display: true, text: 'posição no ranking', color: dim, font: { size: 10 } }, ticks: { maxTicksLimit: 12, callback: (v, i) => NUM.format(pts[i].x) }, grid: { display: false } },
+        y: { min: 0, max: 100, ticks: { callback: v => v + '%' } },
+      }
+    },
+    plugins: [{
+      id: 'cortes',
+      afterDraw: ch => {
+        const { ctx, chartArea: a, scales: { y } } = ch;
+        ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = dim; ctx.lineWidth = 1;
+        [80, 95].forEach(p => { const yy = y.getPixelForValue(p); ctx.beginPath(); ctx.moveTo(a.left, yy); ctx.lineTo(a.right, yy); ctx.stroke(); });
+        ctx.restore();
+      }
+    }]
+  });
+}
+
+function ordenar(col) {
+  if (_sort.col === col) _sort.dir = _sort.dir === 'asc' ? 'desc' : 'asc';
+  else _sort = { col, dir: (col === 'rank' || col === 'descricao' || col === 'depto_nome' || col === 'fornec_nome') ? 'asc' : 'desc' };
+  renderTabela();
+}
+
+function renderTabela() {
+  const rows = aplicarFiltros(_rows).slice().sort((a, b) => {
+    const va = a[_sort.col], vb = b[_sort.col];
+    if (_sort.col === 'margem' && (va == null) !== (vb == null)) return va == null ? 1 : -1;   // sem margem no fim
+    const cmp = (typeof va === 'string' || typeof vb === 'string') ? String(va || '').localeCompare(String(vb || '')) : (va || 0) - (vb || 0);
+    return _sort.dir === 'asc' ? cmp : -cmp;
+  });
+  document.querySelectorAll('thead th.th-sort').forEach(th => th.classList.toggle('on', th.dataset.col === _sort.col));
+  const vendaSel = rows.reduce((s, r) => s + (r.venda || 0), 0);
+  document.getElementById('tbl_info').textContent =
+    `${NUM.format(rows.length)} de ${NUM.format(_rows.length)} produtos · ${BRL.format(vendaSel)}` +
+    (rows.length !== _rows.length ? ` (${PCT1(_data.resumo.total_venda ? vendaSel / _data.resumo.total_venda * 100 : 0)} da venda do escopo)` : '');
+  const maxPct = _rows.length ? _rows[0].pct : 1;
+  document.getElementById('tbody').innerHTML = rows.map(r => `
+    <tr class="clickable" onclick="abrirProduto(${r.codprod})">
+      <td class="num">${r.rank}</td>
+      <td><span class="cl cl-${r.classe}">${r.classe}</span></td>
+      <td><strong>${r.descricao}</strong> <span class="cod">${r.codprod}</span></td>
+      <td>${r.depto_nome || '—'}</td>
+      <td>${r.fornec_nome || '—'}</td>
+      <td class="num">${BRL.format(r.venda)}<div class="bar"><i style="width:${Math.min(100, r.pct / maxPct * 100).toFixed(1)}%"></i></div></td>
+      <td class="num">${PCT2(r.pct)}</td>
+      <td class="num">${PCT1(r.pct_acum)}</td>
+      <td class="num">${r.margem == null ? '—' : `<span class="${r.margem < 0 ? 'neg' : ''}">${PCT1(r.margem)}</span>`}</td>
+      <td class="num col-cli${_cliSel ? ' hidden' : ''}">${NUM.format(r.clientes)}</td>
+    </tr>`).join('') || '<tr><td colspan="10" style="color:var(--text-dim)">Nenhum produto com esses filtros.</td></tr>';
+}
+
+function exportar(fmt) { window.location.href = `/api/abc/${fmt}?x=1${_scopeQS()}${filtroQS()}`; }
+
+// ── drawer: o item no time ──
+async function abrirProduto(codprod) {
+  const item = _rows.find(r => r.codprod === codprod);
+  document.getElementById('d_titulo').textContent = item ? item.descricao : 'Produto ' + codprod;
+  document.getElementById('d_meta').textContent = `cód ${codprod}` + (item ? ` · classe ${item.classe} · #${item.rank} de ${_rows.length}` : '');
+  document.getElementById('d_body').innerHTML = '<div style="color:var(--text-dim)">Carregando…</div>';
+  document.getElementById('drill').classList.add('open');
+  document.getElementById('backdrop').classList.add('show');
+  try {
+    const d = await fetchJSON(`/api/abc/produto/${codprod}?x=1${_scopeQS()}`);
+    const it = d.item || item || {};
+    const vend = d.vendedores || [];
+    const per = d.periodo || { rotulo: 'últimos 12 meses', curto: '12m', tok: '12m', anomes_inicio: 0 };
+    document.getElementById('d_body').innerHTML = `
+      <div style="font-size:0.74rem;color:var(--text-dim);margin-bottom:10px;">${d.escopo} · ${per.rotulo} · ${it.depto_nome || '—'} · ${it.fornec_nome || '—'}</div>
+      <div class="mini-kpis">
+        <div><div class="l">Venda ${per.curto}</div><div class="v">${BRL.format(it.venda || 0)}</div></div>
+        <div><div class="l">% da venda</div><div class="v">${PCT2(it.pct)}</div></div>
+        <div><div class="l">Margem</div><div class="v"${it.margem < 0 ? ' style="color:var(--red)"' : ''}>${PCT1(it.margem)}</div></div>
+        ${_cliSel ? '' : `<div><div class="l">Clientes</div><div class="v">${NUM.format(it.clientes || 0)}</div></div>`}
+      </div>
+      <h4>Venda mensal no escopo (12 meses${per.tok !== '12m' ? ' · janela ativa em destaque' : ''})</h4>
+      ${svgSerie(d.serie || [], per.tok === '12m' ? 0 : per.anomes_inicio)}
+      <h4>Quem vende este item (${per.rotulo})${vend.length ? ` · ${vend.length} vendedor${vend.length > 1 ? 'es' : ''}` : ''}</h4>
+      ${vend.length ? vend.slice(0, 15).map(v => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 4px;border-bottom:1px solid var(--border);font-size:0.8rem;">
+          <div><div style="font-weight:600;">${v.nome}</div><div class="cod">${v.codusur} · ${NUM.format(v.qt)} un</div></div>
+          <div class="num" style="font-family:'JetBrains Mono',monospace;text-align:right;">${BRL.format(v.venda)}<div style="font-size:0.7rem;color:var(--text-dim);">${PCT1(v.pct)}</div></div>
+        </div>`).join('') : '<div style="color:var(--text-dim);font-size:0.8rem;">Sem venda no escopo.</div>'}
+      <div style="margin-top:14px;"><a class="btn-sm" href="/radar?produto=${codprod}">Ver no Radar (clientes que pararam) →</a></div>`;
+  } catch (e) {
+    document.getElementById('d_body').innerHTML = '<div style="color:var(--red)">Erro ao carregar o item.</div>';
+  }
+}
+
+function svgSerie(serie, inicioJanela = 0) {
+  const W = 440, H = 120, padX = 8, padTop = 10, padBot = 20;
+  const now = new Date(); const slots = [];
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    slots.push({ am: d.getFullYear() * 100 + (d.getMonth() + 1), mes: d.getMonth() + 1, ano: d.getFullYear(), venda: 0, qt: 0, cli: 0, mg: null });
+  }
+  const byAm = {}; (serie || []).forEach(s => { byAm[s.anomes] = s; });
+  // Em modo BD o "hoje" é o do dado, não o do relógio: se nenhum mês casar, usa os meses da série
+  if (!slots.some(s => byAm[s.am]) && serie && serie.length) {
+    slots.length = 0;
+    serie.slice(-12).forEach(s => slots.push({ am: s.anomes, mes: s.anomes % 100, ano: Math.floor(s.anomes / 100), venda: 0, qt: 0, cli: 0, mg: null }));
+  }
+  slots.forEach(s => { const m = byAm[s.am]; if (m) { s.venda = m.venda || 0; s.qt = m.qt || 0; s.cli = m.clientes || 0; s.mg = m.margem == null ? null : m.margem; } });
+  if (!slots.some(s => s.venda > 0)) return '<div style="color:var(--text-dim);font-size:0.82rem">Sem venda nos últimos 12 meses neste escopo.</div>';
+  const max = Math.max(...slots.map(s => s.venda), 1);
+  const bw = (W - padX * 2) / slots.length, baseY = H - padBot;
+  const bars = slots.map((s, i) => {
+    const x = padX + i * bw, cx = x + bw / 2;
+    let mark;
+    if (s.venda > 0) {
+      const h = Math.max(3, (s.venda / max) * (baseY - padTop));
+      const fora = inicioJanela && s.am < inicioJanela;   // mês antes da janela ativa: esmaecido
+      mark = `<rect x="${x + 2.5}" y="${baseY - h}" width="${bw - 5}" height="${h}" rx="2" fill="#38bdf8" opacity="${fora ? 0.28 : 0.9}"><title>${MESES[s.mes]}/${String(s.ano).slice(2)}: ${BRL.format(s.venda)} · margem ${PCT1(s.mg)} · ${NUM.format(s.qt)} un · ${s.cli} clientes${fora ? ' (fora da janela)' : ''}</title></rect>`;
+    } else {
+      mark = `<circle cx="${cx}" cy="${baseY - 1.5}" r="1.4" fill="#475569"><title>${MESES[s.mes]}/${String(s.ano).slice(2)}: sem venda</title></circle>`;
+    }
+    return mark + `<text x="${cx}" y="${H - 7}" font-size="7.5" fill="#94a3b8" text-anchor="middle">${MESES[s.mes]}${s.mes === 1 ? '/' + String(s.ano).slice(2) : ''}</text>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;"><line x1="${padX}" y1="${baseY}" x2="${W - padX}" y2="${baseY}" stroke="#1e293b"/>${bars}</svg>`;
+}
+
+function fecharDrill() {
+  document.getElementById('drill').classList.remove('open');
+  document.getElementById('backdrop').classList.remove('show');
+}
+
+// ── boot ──
+(async () => {
+  await loadMe();
+  await loadScopeMaps();
+  await carregar();
+  document.getElementById('loading').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+  // O Chart.js mediu o canvas com o #app ainda em display:none (0×0) — remede depois de exibir.
+  if (_chart) _chart.resize();
+})();
+</script>
+</body>
+</html>

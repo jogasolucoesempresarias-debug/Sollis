@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Mix Abandonado</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="/static/fetch-resiliente.js"></script>
+<link rel="stylesheet" href="/static/tooltips.css">
+<script defer src="/static/tooltips.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .dashboard { padding: 24px; max-width: 1600px; margin: 0 auto; }
+  .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 14px; }
+  .top-bar .brand { display: flex; align-items: center; gap: 12px; }
+  .top-bar .brand .mark { width: 36px; height: 36px; border-radius: 8px; background: linear-gradient(135deg, var(--accent), var(--accent2)); display: flex; align-items: center; justify-content: center; font-weight: 700; color: var(--sobre-accent); font-size: 1.05rem; }
+  .top-bar h1 { font-size: 1.3rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .meta { font-size: 0.74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+  .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn-sm { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-weight: 500; font-size: 0.78rem; border-radius: 7px; cursor: pointer; transition: all 0.15s; text-decoration: none; display: inline-block; }
+  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .btn-sm.active { border-color: var(--accent); color: var(--accent); background: rgba(var(--accent-rgb), 0.08); }
+
+  .filtros-card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 12px 16px; margin-bottom: 12px; display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+  .ff label { display: block; font-size: 0.66rem; color: var(--text-dim); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
+  .ff input, .ff select { padding: 7px 10px; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 0.82rem; min-width: 140px; }
+  .ff input:focus, .ff select:focus { outline: none; border-color: var(--accent); }
+
+  .kpi-grid { display: grid; gap: 12px; grid-template-columns: repeat(3, 1fr); margin-bottom: 12px; }
+  @media (max-width: 900px) { .kpi-grid { grid-template-columns: 1fr; } }
+  .kpi-card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 16px 18px; }
+  .kpi-card .label { font-size: 0.66rem; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
+  .kpi-card .value { font-size: 1.6rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+  .kpi-card .sub { font-size: 0.72rem; color: var(--text-dim); margin-top: 4px; }
+
+  .table-card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; overflow: hidden; }
+  .table-info { padding: 10px 14px; font-size: 0.78rem; color: var(--text-dim); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; }
+  .table-scroll { overflow-x: auto; max-height: 60vh; overflow-y: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.8rem; white-space: nowrap; }
+  thead th { position: sticky; top: 0; background: var(--surface2); padding: 9px 12px; text-align: left; font-weight: 600; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-dim); border-bottom: 1px solid var(--border); z-index: 2; }
+  thead th.num, td.num { text-align: right; }
+  td { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  tbody tr:hover { background: rgba(var(--accent-rgb), 0.05); }
+  td.num { font-family: 'JetBrains Mono', monospace; }
+  .badge-dias { padding: 2px 7px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; }
+  .b-30 { background: rgba(var(--yellow-rgb), 0.15); color: var(--yellow); }
+  .b-60 { background: rgba(var(--orange-rgb), 0.15); color: var(--orange); }
+  .b-90 { background: rgba(var(--red-rgb), 0.15); color: var(--red); }
+  .b-180 { background: rgba(var(--red-rgb), 0.25); color: var(--red); font-weight: 700; }
+
+  .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 60vh; gap: 14px; }
+  .spinner { width: 36px; height: 36px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .hidden { display: none !important; }
+  /* Painel lateral (drill: top 5 deptos do cliente) */
+  .side-panel { position: fixed; top: 0; right: 0; bottom: 0; width: 460px; max-width: 90vw; background: var(--surface); border-left: 1px solid var(--border); transform: translateX(100%); transition: transform 0.25s; box-shadow: -10px 0 30px rgba(var(--sombra-rgb), 0.4); z-index: 1000; display: flex; flex-direction: column; }
+  .side-panel.open { transform: translateX(0); }
+  .side-head { padding: 16px 18px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+  .side-head h2 { font-size: 1rem; font-weight: 700; }
+  .side-head button { background: none; border: none; color: var(--text-dim); font-size: 1.3rem; cursor: pointer; }
+  .side-body { flex: 1; overflow-y: auto; padding: 18px; }
+  .backdrop { position: fixed; inset: 0; background: rgba(var(--bg-rgb), 0.6); z-index: 999; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  .backdrop.show { opacity: 1; pointer-events: auto; }
+  .btn-export { padding: 7px 14px; background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--sobre-accent); border: none; border-radius: 7px; cursor: pointer; font-weight: 700; font-size: 0.8rem; font-family: inherit; }
+  /* Type-ahead de cliente (busca por escopo) */
+  .busca-drop { position: absolute; top: 100%; left: 0; right: 0; margin-top: 3px; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; max-height: 320px; overflow-y: auto; z-index: 60; display: none; box-shadow: 0 10px 30px rgba(var(--sombra-rgb), 0.4); }
+  .busca-drop.show { display: block; }
+  .busca-drop .item { padding: 8px 12px; cursor: pointer; font-size: 0.82rem; border-bottom: 1px solid var(--border); }
+  .busca-drop .item:last-child { border-bottom: none; }
+  .busca-drop .item:hover, .busca-drop .item.hl { background: rgba(var(--accent-rgb), 0.12); }
+  .busca-drop .item .sub { font-size: 0.7rem; color: var(--text-dim); margin-top: 2px; }
+  /* Toggle Fornecedores | Departamentos no painel */
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+  .seg-btn { padding: 6px 13px; background: var(--surface2); border: none; color: var(--text-dim); font-size: 0.76rem; cursor: pointer; font-family: inherit; font-weight: 600; }
+  .seg-btn.active { background: rgba(var(--accent-rgb), 0.12); color: var(--accent); }
+</style>
+</head>
+<body data-page="mix">
+
+<div id="loading" class="loading-screen">
+  <img src="/static/joga-loader.svg" alt="JOGA" width="78" height="78" style="object-fit: contain;">
+  <div style="color: var(--text-dim); font-size: 0.85rem;">Carregando mix abandonado... (query pesada, ~10s)</div>
+</div>
+
+<div id="app" class="dashboard hidden">
+  <div class="top-bar" data-joga-header data-titulo="Mix Abandonado"></div>
+  <script src="/static/joga-header.js"></script>
+
+  <div style="margin-bottom:10px;color:var(--text-dim);font-size:0.78rem;">
+    Clientes que compraram um <strong>departamento</strong> nos últimos 12 meses mas NÃO compraram nos últimos <strong id="dias_subt">60</strong> dias. Use pra cobrar oportunidades de cross-sell.
+  </div>
+
+  <div class="filtros-card">
+    <div class="ff">
+      <label>Período</label>
+      <select id="filt_dias" onchange="aplicar()">
+        <option value="30">30 dias</option>
+        <option value="60" selected>60 dias</option>
+        <option value="90">90 dias</option>
+        <option value="180">180 dias</option>
+      </select>
+    </div>
+    <div class="ff">
+      <label>Departamento</label>
+      <input list="lista_deptos" id="filt_depto" placeholder="Todos · digite pra filtrar" onchange="aplicar()">
+      <datalist id="lista_deptos"></datalist>
+    </div>
+    <div class="ff">
+      <label>Fornecedor</label>
+      <input list="lista_fornec" id="filt_fornec" placeholder="Todos · digite pra filtrar" onchange="aplicar()">
+      <datalist id="lista_fornec"></datalist>
+    </div>
+    <div class="ff">
+      <label>Time (supervisor)</label>
+      <input list="lista_times" id="filt_time" placeholder="Todos · digite pra filtrar" oninput="repopularVendedorCascata(); filtrarTabelaDeb()" onchange="filtrarTabela()">
+      <datalist id="lista_times"></datalist>
+    </div>
+    <div class="ff">
+      <label>Vendedor (filtro local)</label>
+      <input list="lista_vendedores" id="filt_vend" placeholder="Todos · digite pra filtrar" oninput="filtrarTabelaDeb()" onchange="filtrarTabela()">
+      <datalist id="lista_vendedores"></datalist>
+    </div>
+    <div class="ff" style="flex:1; position:relative;">
+      <label>Busca cliente (nome ou código)</label>
+      <input type="text" id="filt_busca" placeholder="nome ou código do cliente…" autocomplete="off"
+             oninput="onBuscaClienteInput()" onkeydown="onBuscaClienteKey(event)">
+      <div id="cliDrop" class="busca-drop"></div>
+    </div>
+    <div class="ff">
+      <label>&nbsp;</label>
+      <button class="btn-sm" onclick="limparFiltros()">Limpar filtro</button>
+    </div>
+    <div class="ff">
+      <label>&nbsp;</label>
+      <button class="btn-export" onclick="exportarCSV()" title="Baixar lista completa (CSV)">⬇ CSV</button>
+      <button class="btn-export" onclick="exportarPDF()" title="Baixar lista completa (PDF)" style="margin-left:6px;">⬇ PDF</button>
+    </div>
+  </div>
+
+  <div class="kpi-grid" style="grid-template-columns: repeat(4, 1fr);">
+    <div class="kpi-card">
+      <div class="label">Clientes × Departamento parados</div>
+      <div class="value" id="k_total">—</div>
+      <div class="sub" id="k_clientes_distintos">—</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Receita 12m em risco</div>
+      <div class="value" id="k_venda">—</div>
+      <div class="sub">Soma da venda dos pares parados</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Lucro 12m em risco</div>
+      <div class="value" id="k_lucro">—</div>
+      <div class="sub">Soma do lucro dos pares parados</div>
+    </div>
+    <div class="kpi-card">
+      <div class="label">Top 5 maiores perdas</div>
+      <div class="value" id="k_top5_total">—</div>
+      <div class="sub" id="k_top5_nomes">—</div>
+    </div>
+  </div>
+
+  <div class="table-card">
+    <div class="table-info"><span id="tabela_info_txt"><strong id="tabela_total">0</strong> pares · mostrando primeiros 200</span></div>
+    <div class="table-scroll">
+      <table>
+        <thead id="tabela_head">
+          <tr>
+            <th>CodCli</th>
+            <th>Cliente</th>
+            <th>Cidade/UF</th>
+            <th>Departamento</th>
+            <th>Última compra</th>
+            <th class="num">Dias parado</th>
+            <th class="num">Venda Cat 12m</th>
+            <th class="num">Lucro Cat 12m</th>
+            <th>Vendedor</th>
+            <th>Time</th>
+            <th>Telefone</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Painel lateral por cliente: fornecedores (padrão) ou departamentos que ele parou de comprar -->
+<div id="deptoBackdrop" class="backdrop" onclick="fecharDeptos()"></div>
+<aside id="deptoPanel" class="side-panel">
+  <div class="side-head">
+    <div>
+      <h2 id="depto_titulo">—</h2>
+      <div id="depto_meta" style="font-size:0.74rem;color:var(--text-dim);font-family:'JetBrains Mono',monospace;">—</div>
+    </div>
+    <button onclick="fecharDeptos()" aria-label="Fechar">×</button>
+  </div>
+  <div style="padding:12px 18px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+    <div class="seg">
+      <button id="tab_fornec" class="seg-btn active" onclick="setDrillTab('fornec')">Fornecedores</button>
+      <button id="tab_deptos" class="seg-btn" onclick="setDrillTab('deptos')">Departamentos</button>
+    </div>
+    <div id="drillExport" style="margin-left:auto;display:flex;gap:6px;">
+      <button class="btn-export" style="padding:5px 11px;font-size:0.72rem;" onclick="exportarDrill('csv')">⬇ CSV</button>
+      <button class="btn-export" style="padding:5px 11px;font-size:0.72rem;" onclick="exportarDrill('pdf')">⬇ PDF</button>
+    </div>
+  </div>
+  <div class="side-body" id="depto_body"></div>
+</aside>
+
+<script>
+const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+const NUM = new Intl.NumberFormat('pt-BR');
+let _rows = [];
+let _totalBackend = 0;
+
+// ── Painel por cliente: fornecedores (padrão) ou departamentos que ele parou de comprar ──
+let _drillCodcli = null;
+let _drillTab = 'fornec';
+
+// Ponto de entrada: clique na linha da tabela OU seleção no type-ahead de cliente.
+function abrirDeptos(codcli) { abrirClientePanel(codcli); }
+
+function abrirClientePanel(codcli, tab) {
+  _drillCodcli = codcli;
+  _drillTab = tab || 'fornec';
+  document.getElementById('deptoPanel').classList.add('open');
+  document.getElementById('deptoBackdrop').classList.add('show');
+  atualizarTabsDrill();
+  renderDrill();
+}
+
+function setDrillTab(tab) {
+  if (_drillTab === tab) return;
+  _drillTab = tab;
+  atualizarTabsDrill();
+  renderDrill();
+}
+
+function atualizarTabsDrill() {
+  document.getElementById('tab_fornec').classList.toggle('active', _drillTab === 'fornec');
+  document.getElementById('tab_deptos').classList.toggle('active', _drillTab === 'deptos');
+  // Export só existe para a visão de fornecedores (deptos é só top 5, sem endpoint de export)
+  document.getElementById('drillExport').style.display = _drillTab === 'fornec' ? 'flex' : 'none';
+}
+
+async function renderDrill() {
+  if (_drillCodcli == null) return;
+  const codcli = _drillCodcli;
+  const dias = document.getElementById('filt_dias').value;
+  const body = document.getElementById('depto_body');
+  document.getElementById('depto_titulo').textContent = 'Carregando…';
+  document.getElementById('depto_meta').textContent = '';
+  body.innerHTML = '<div style="color:var(--text-dim);font-size:0.85rem">Carregando…</div>';
+  try {
+    if (_drillTab === 'fornec') {
+      const d = await fetchJSON(`/api/mix/cliente/${codcli}/fornecedores?dias=${dias}`);
+      if (_drillCodcli !== codcli) return;  // usuário trocou de cliente no meio
+      document.getElementById('depto_titulo').textContent = d.cliente || ('Cliente #' + codcli);
+      document.getElementById('depto_meta').textContent =
+        `#${codcli} · ${d.cidade || '—'}/${d.uf || '—'} · ${d.vendedor || '—'} · ${d.total} fornecedor(es) parado(s)`;
+      const rows = d.rows || [];
+      if (!rows.length) {
+        body.innerHTML = `<div style="color:var(--text-dim)">Nenhum fornecedor parado há ${dias} dias para este cliente.</div>`;
+        return;
+      }
+      body.innerHTML = `
+        <div style="font-size:0.72rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:10px;">${rows.length} fornecedores que o cliente parou de comprar (por lucro)</div>
+        ${rows.map((r, i) => `
+          <div style="display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">
+            <div>
+              <div style="font-weight:600;font-size:0.86rem;">${i+1}. ${r.fornec_nome}</div>
+              <div style="font-size:0.72rem;color:var(--text-dim);">última: ${r.ultima_compra} · ${r.dias_parado}d parado</div>
+            </div>
+            <div style="text-align:right;font-family:'JetBrains Mono',monospace;font-size:0.8rem;">
+              <div style="color:var(--red);font-weight:700;">${BRL.format(r.lucro_cat_12m || 0)}</div>
+              <div style="color:var(--text-dim);font-size:0.72rem;">venda ${BRL.format(r.venda_cat_12m || 0)}</div>
+            </div>
+          </div>`).join('')}`;
+    } else {
+      const d = await fetchJSON(`/api/mix/abandonado/${codcli}/deptos?dias=${dias}`);
+      if (_drillCodcli !== codcli) return;
+      document.getElementById('depto_titulo').textContent = d.cliente || ('Cliente #' + codcli);
+      document.getElementById('depto_meta').textContent =
+        `#${codcli} · ${d.cidade || '—'}/${d.uf || '—'} · ${d.vendedor || '—'} · ${d.total} depto(s) parado(s)`;
+      const rows = d.rows || [];
+      if (!rows.length) {
+        body.innerHTML = `<div style="color:var(--text-dim)">Nenhum departamento parado há ${dias} dias.</div>`;
+        return;
+      }
+      body.innerHTML = `
+        <div style="font-size:0.72rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:10px;">Top ${rows.length} departamentos perdidos (por lucro)</div>
+        ${rows.map((r, i) => `
+          <div style="display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">
+            <div>
+              <div style="font-weight:600;font-size:0.86rem;">${i+1}. ${r.depto_nome}</div>
+              <div style="font-size:0.72rem;color:var(--text-dim);">última: ${r.ultima_compra} · ${r.dias_parado}d parado</div>
+            </div>
+            <div style="text-align:right;font-family:'JetBrains Mono',monospace;font-size:0.8rem;">
+              <div style="color:var(--red);font-weight:700;">${BRL.format(r.lucro_cat_12m || 0)}</div>
+              <div style="color:var(--text-dim);font-size:0.72rem;">venda ${BRL.format(r.venda_cat_12m || 0)}</div>
+            </div>
+          </div>`).join('')}`;
+    }
+  } catch (e) {
+    body.innerHTML = '<div style="color:var(--red)">Erro: ' + (e.message || e) + '</div>';
+  }
+}
+
+function exportarDrill(fmt) {
+  if (_drillCodcli == null) return;
+  const dias = document.getElementById('filt_dias').value;
+  window.open(`/api/mix/cliente/${_drillCodcli}/fornecedores/${fmt}?dias=${dias}`, '_blank');
+}
+
+function fecharDeptos() {
+  document.getElementById('deptoPanel').classList.remove('open');
+  document.getElementById('deptoBackdrop').classList.remove('show');
+  _drillCodcli = null;
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharDeptos(); });
+
+// ── Autocomplete de cliente: dígito=código(prefixo), texto=nome. Só carrega o board ao ESCOLHER. ──
+let _buscaTimer = null, _cliResultados = [], _cliHl = -1, _clienteSel = null;
+
+function buscaAtiva() { return _clienteSel != null; }
+
+function onBuscaClienteInput() {
+  clearTimeout(_buscaTimer);
+  const q = (document.getElementById('filt_busca').value || '').trim();
+  if (q.length === 0) {
+    // Esvaziou o campo → volta ao board (só recarrega se havia cliente selecionado).
+    fecharCliDrop();
+    if (_clienteSel != null) { _clienteSel = null; loadMix(); }
+    return;
+  }
+  // Editou o texto → desfaz a seleção SEM recarregar (não esconde a página / não perde o foco).
+  if (_clienteSel != null) _clienteSel = null;
+  if (q.length < 2) { fecharCliDrop(); return; }   // 1 caractere: espera o 2º, sem buscar ainda
+  _buscaTimer = setTimeout(() => buscarClientes(q), 250);
+}
+
+async function buscarClientes(q) {
+  try {
+    const d = await fetchJSON('/api/_internal/clientes-busca?limit=15&q=' + encodeURIComponent(q));
+    _cliResultados = d.clientes || [];
+    _cliHl = -1;
+    const drop = document.getElementById('cliDrop');
+    if (!_cliResultados.length) {
+      drop.innerHTML = '<div class="item" style="cursor:default;color:var(--text-dim);">Nenhum cliente no seu escopo.</div>';
+    } else {
+      drop.innerHTML = _cliResultados.map((c, i) => `
+        <div class="item" data-i="${i}" onclick="selecionarCliente(${c.codcli})">
+          <div style="font-weight:600;">${c.cliente}</div>
+          <div class="sub">#${c.codcli} · ${c.cidade || '—'}/${c.uf || '—'} · ${c.vendedor || '—'}</div>
+        </div>`).join('');
+    }
+    drop.classList.add('show');
+  } catch (e) { fecharCliDrop(); }
+}
+
+function selecionarCliente(codcli) {
+  const c = _cliResultados.find(x => x.codcli === codcli) || {};
+  _clienteSel = codcli;
+  document.getElementById('filt_busca').value = `${c.cliente || 'Cliente'} (${codcli})`;
+  fecharCliDrop();
+  carregarClienteNoBoard(codcli);
+}
+
+// Carrega os pares do cliente escolhido NO FORMATO DO BOARD (mesmas colunas dos 200).
+async function carregarClienteNoBoard(codcli) {
+  const dias = document.getElementById('filt_dias').value;
+  const depto = extrairCodigo(document.getElementById('filt_depto').value);
+  const fornec = extrairCodigo(document.getElementById('filt_fornec').value);
+  const params = new URLSearchParams({ dias, codcli });
+  if (depto) params.set('codepto', depto);
+  if (fornec) params.set('fornecedor', fornec);
+  try {
+    const d = await fetchJSON('/api/mix/abandonado?' + params.toString());
+    _rows = d.rows || [];
+    _totalBackend = d.total;
+    document.getElementById('dias_subt').textContent = dias;
+    renderKpis(_rows, _totalBackend);
+    renderTabela(_rows);
+    const nome = _rows.length ? _rows[0].cliente : ('cliente #' + codcli);
+    document.getElementById('tabela_info_txt').innerHTML =
+      `<strong>${NUM.format(_rows.length)}</strong> departamento(s) parado(s) de <strong>${nome}</strong> (#${codcli})`;
+  } catch (e) {}
+}
+
+function onBuscaClienteKey(ev) {
+  const drop = document.getElementById('cliDrop');
+  if (!drop.classList.contains('show')) return;
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    _cliHl += (ev.key === 'ArrowDown' ? 1 : -1);
+    if (_cliHl < 0) _cliHl = _cliResultados.length - 1;
+    if (_cliHl >= _cliResultados.length) _cliHl = 0;
+    [...drop.querySelectorAll('.item')].forEach((el, i) => el.classList.toggle('hl', i === _cliHl));
+  } else if (ev.key === 'Enter') {
+    if (_cliHl >= 0 && _cliResultados[_cliHl]) { ev.preventDefault(); selecionarCliente(_cliResultados[_cliHl].codcli); }
+  } else if (ev.key === 'Escape') { fecharCliDrop(); }
+}
+
+function fecharCliDrop() { document.getElementById('cliDrop').classList.remove('show'); }
+document.addEventListener('click', e => {
+  if (!e.target.closest('#filt_busca') && !e.target.closest('#cliDrop')) fecharCliDrop();
+});
+
+// Monta os params dos exports (dias + filtros de depto/fornecedor + cliente selecionado). CSV/PDF.
+function _paramsExportMix() {
+  const params = new URLSearchParams({ dias: document.getElementById('filt_dias').value });
+  const depto = extrairCodigo(document.getElementById('filt_depto').value);
+  const fornec = extrairCodigo(document.getElementById('filt_fornec').value);
+  if (depto) params.set('codepto', depto);
+  if (fornec) params.set('fornecedor', fornec);
+  // Filtros locais — também passam pro backend pra CSV/PDF refletirem o que está na tela
+  const vendCod = extrairCodigo(document.getElementById('filt_vend').value);
+  if (vendCod) params.set('vendedor', vendCod);
+  const timeCod = extrairCodigo(document.getElementById('filt_time').value);
+  if (timeCod) params.set('time', timeCod);
+  if (_clienteSel != null) params.set('codcli', _clienteSel);   // cliente escolhido no autocomplete
+  return params;
+}
+
+function exportarCSV() {
+  window.location.href = '/api/mix/abandonado/csv?' + _paramsExportMix().toString();
+}
+
+function exportarPDF() {
+  window.location.href = '/api/mix/abandonado/pdf?' + _paramsExportMix().toString();
+}
+
+// fetchJSON vem do /static/fetch-resiliente.js (retry + backoff + timeout)
+
+async function loadMe() {
+  try {
+    const j = await fetchJSON('/api/me');
+  } catch (e) {}
+}
+
+// Maps globais pra datalist + cascata
+let _deptosArr = [];     // [{codepto, nome}]
+let _fornecArr = [];     // [{codfornec, nome}]
+let _vendedoresMap = {}; // {codusur: {nome, codsupervisor}}
+let _timesMap = {};      // {codsupervisor: {nome}}
+
+function extrairCodigo(valor) {
+  if (!valor) return '';
+  const m = String(valor).match(/\((\d+)\)\s*$/);
+  if (m) return m[1];
+  if (/^\d+$/.test(valor.trim())) return valor.trim();
+  return '';
+}
+
+async function loadDeptos() {
+  try {
+    const d = await fetchJSON('/api/categorias');
+    _deptosArr = (d.categorias || []).map(c => ({ codepto: c.codepto, nome: c.nome }));
+    const dl = document.getElementById('lista_deptos');
+    dl.innerHTML = _deptosArr.map(c => `<option value="${c.nome} (${c.codepto})">`).join('');
+  } catch (e) {}
+}
+
+async function loadFornecedores() {
+  try {
+    const d = await fetchJSON('/api/fornecedores?top=50');
+    _fornecArr = (d.fornecedores || []).map(f => ({ codfornec: f.codfornec, nome: f.nome }));
+    const dl = document.getElementById('lista_fornec');
+    dl.innerHTML = _fornecArr.map(f => `<option value="${f.nome} (${f.codfornec})">`).join('');
+  } catch (e) {}
+}
+
+async function loadVendedoresMap() {
+  try {
+    const j = await fetchJSON('/api/_internal/vendedores-map');
+    _vendedoresMap = j.vendedores || {};
+    repopularVendedorCascata();
+  } catch (e) {}
+}
+
+async function loadTimesMap() {
+  try {
+    const j = await fetchJSON('/api/_internal/supervisores-map');
+    _timesMap = j.supervisores || {};
+    const dl = document.getElementById('lista_times');
+    const lista = Object.entries(_timesMap).sort((a, b) => (a[1].nome || '').localeCompare(b[1].nome || ''));
+    dl.innerHTML = lista.map(([cs, v]) => `<option value="${v.nome} (${cs})">`).join('');
+  } catch (e) {}
+}
+
+function repopularVendedorCascata() {
+  // Filtra vendedores pelo time selecionado (se houver)
+  const timeSel = extrairCodigo(document.getElementById('filt_time').value);
+  const dl = document.getElementById('lista_vendedores');
+  const lista = Object.entries(_vendedoresMap)
+    .filter(([_, v]) => !timeSel || String(v.codsupervisor) === timeSel)
+    .sort((a, b) => (a[1].nome || '').localeCompare(b[1].nome || ''));
+  dl.innerHTML = lista.map(([cu, v]) => `<option value="${v.nome} (${cu})">`).join('');
+}
+
+async function loadMix() {
+  document.getElementById('loading').classList.remove('hidden');
+  document.getElementById('app').classList.add('hidden');
+  const dias = document.getElementById('filt_dias').value;
+  const depto = extrairCodigo(document.getElementById('filt_depto').value);
+  const fornec = extrairCodigo(document.getElementById('filt_fornec').value);
+  const params = new URLSearchParams({ dias, limit: 200 });
+  if (depto) params.set('codepto', depto);
+  if (fornec) params.set('fornecedor', fornec);
+
+  try {
+    const d = await fetchJSON('/api/mix/abandonado?' + params.toString());
+    _rows = d.rows || [];
+    _totalBackend = d.total;
+    document.getElementById('dias_subt').textContent = dias;
+    document.getElementById('tabela_info_txt').innerHTML =
+      '<strong id="tabela_total">0</strong> pares · mostrando primeiros 200';
+    renderKpis(_rows, _totalBackend);
+    renderTabela(_rows);
+    document.getElementById('loading').classList.add('hidden');
+    document.getElementById('app').classList.remove('hidden');
+  } catch (e) {
+    document.getElementById('loading').innerHTML = '<div style="color:var(--red)">Erro: ' + e.message + '</div>';
+  }
+}
+
+function renderKpis(rows, totalBackend) {
+  // rows = lista (filtrada ou completa); totalBackend = total absoluto do backend (804)
+  // Quando filtros locais aplicados, mostra "X (de Y)"
+  const filtrado = totalBackend != null && rows.length !== totalBackend;
+  document.getElementById('k_total').textContent = filtrado
+    ? `${NUM.format(rows.length)} (de ${NUM.format(totalBackend)})`
+    : NUM.format(rows.length);
+  const clientes_distintos = new Set(rows.map(r => r.codcli)).size;
+  document.getElementById('k_clientes_distintos').textContent = filtrado
+    ? `${NUM.format(clientes_distintos)} clientes distintos (filtrados)`
+    : `${NUM.format(clientes_distintos)} clientes distintos (no top 200)`;
+  const venda = rows.reduce((s, r) => s + (r.venda_cat_12m || 0), 0);
+  const lucro = rows.reduce((s, r) => s + (r.lucro_cat_12m || 0), 0);
+  document.getElementById('k_venda').textContent = BRL.format(venda);
+  document.getElementById('k_lucro').textContent = BRL.format(lucro);
+  // Top 5 por venda
+  const top5 = [...rows].sort((a, b) => (b.venda_cat_12m || 0) - (a.venda_cat_12m || 0)).slice(0, 5);
+  document.getElementById('k_top5_total').textContent = BRL.format(top5.reduce((s, r) => s + (r.venda_cat_12m || 0), 0));
+  document.getElementById('k_top5_nomes').textContent = top5.map(r => r.cliente.slice(0, 18)).join(', ');
+}
+
+function badgeDias(d) {
+  if (d >= 180) return `<span class="badge-dias b-180">${d}d</span>`;
+  if (d >= 90)  return `<span class="badge-dias b-90">${d}d</span>`;
+  if (d >= 60)  return `<span class="badge-dias b-60">${d}d</span>`;
+  return `<span class="badge-dias b-30">${d}d</span>`;
+}
+
+function renderTabela(rows) {
+  const tbody = document.getElementById('tbody');
+  tbody.innerHTML = rows.map(r => {
+    // Enriquece com time via lookup
+    const v = _vendedoresMap[String(r.codusur)];
+    const time = v && _timesMap[String(v.codsupervisor)] ? _timesMap[String(v.codsupervisor)].nome : '—';
+    return `
+    <tr onclick="abrirDeptos(${r.codcli})" style="cursor:pointer;" title="Ver top 5 departamentos perdidos">
+      <td class="num"><span style="font-size:0.72rem;color:var(--text-dim);">${r.codcli || '—'}</span></td>
+      <td><strong>${r.cliente}</strong></td>
+      <td>${r.cidade || '—'}/${r.uf || '—'}</td>
+      <td>${r.depto_nome}</td>
+      <td>${r.ultima_compra}</td>
+      <td class="num">${badgeDias(r.dias_sem_comprar_categoria)}</td>
+      <td class="num">${BRL.format(r.venda_cat_12m || 0)}</td>
+      <td class="num"><strong style="color:var(--red);">${BRL.format(r.lucro_cat_12m)}</strong></td>
+      <td>${r.vendedor || '—'}</td>
+      <td><span style="font-size:0.74rem;color:var(--text-dim);">${time}</span></td>
+      <td class="mono" style="font-size:0.78rem;">${r.telefone || '—'}</td>
+    </tr>`;
+  }).join('');
+  document.getElementById('tabela_total').textContent = NUM.format(rows.length);
+}
+
+// Debounce dos filtros locais: NÃO repinta a tabela a cada tecla (isso fechava o dropdown do
+// datalist e dava a sensação de "resetou / clica de novo"). Só refiltra quando para de digitar.
+let _filtroDeb = null;
+function filtrarTabelaDeb() { clearTimeout(_filtroDeb); _filtroDeb = setTimeout(filtrarTabela, 300); }
+
+function filtrarTabela() {
+  // Busca de cliente controla a tabela (server-side sobre a lista completa) — filtros locais não se aplicam.
+  if (buscaAtiva()) return;
+  const vRaw = document.getElementById('filt_vend').value;
+  const vCod = extrairCodigo(vRaw);
+  const vNome = vRaw.toLowerCase();
+  const tRaw = document.getElementById('filt_time').value;
+  const tCod = extrairCodigo(tRaw);
+
+  const filt = _rows.filter(r => {
+    // Vendedor: por código exato (se digitou cod) OU por substring no nome
+    let vendedor_ok = true;
+    if (vRaw) {
+      if (vCod) vendedor_ok = String(r.codusur) === vCod;
+      else vendedor_ok = (r.vendedor || '').toLowerCase().includes(vNome);
+    }
+    // Time: filtra via lookup
+    let time_ok = true;
+    if (tCod) {
+      const v = _vendedoresMap[String(r.codusur)];
+      time_ok = v && String(v.codsupervisor) === tCod;
+    }
+    return vendedor_ok && time_ok;
+  });
+  renderKpis(filt, _totalBackend);
+  renderTabela(filt);
+}
+
+function aplicar() {
+  if (_clienteSel != null) carregarClienteNoBoard(_clienteSel);  // mantém o cliente escolhido
+  else loadMix();
+}
+
+function limparFiltros() {
+  document.getElementById('filt_dias').value = '60';
+  document.getElementById('filt_depto').value = '';
+  document.getElementById('filt_fornec').value = '';
+  document.getElementById('filt_time').value = '';
+  document.getElementById('filt_vend').value = '';
+  document.getElementById('filt_busca').value = '';
+  _clienteSel = null;
+  fecharCliDrop();
+  repopularVendedorCascata();   // volta a lista de vendedores pra completa
+  loadMix();                    // recarrega server-side (dias/depto/fornec)
+}
+
+async function carregar() {
+  try {
+    await loadMe();
+    await Promise.all([loadDeptos(), loadFornecedores(), loadVendedoresMap(), loadTimesMap()]);
+    await loadMix();
+  } catch (e) {
+    document.getElementById('loading').innerHTML = '<div style="color:var(--red)">Erro: ' + e.message + '</div>';
+  }
+}
+carregar();
+</script>
+</body>
+</html>
