@@ -145,3 +145,23 @@
   /* Texto sobre o accent agora é branco (o accent virou azul escuro). */
   --sobre-accent: #ffffff;
 }
+
+/* Base sem custo (SEM_CUSTO=1): trechos de texto que só fazem sentido com custo. O cabeçalho
+   (joga-header.js) põe a classe sem-custo no <html> e esconde colunas/cartões de lucro e margem. */
+html.sem-custo .so-custo { display: none !important; }
+/* o contrário: só aparece quando a base NÃO tem custo (ex.: venda perdida no lugar do lucro perdido) */
+html:not(.sem-custo) .so-com-sem-custo { display: none !important; }
+
+/* Menu: a tela atual fica PREENCHIDA (antes cada página tinha o seu estilo e algumas nem marcavam). */
+.top-bar .nav .btn-sm.active, .topbar .nav .btn-sm.active, .nav a.btn-sm[aria-current="page"] {
+  background: var(--accent) !important; border-color: var(--accent) !important;
+  color: var(--sobre-accent) !important; font-weight: 700 !important;
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb, 56,189,248), .25);
+}
+
+/* reflow sem custo: sumindo os cartões de lucro/margem/kg, a fileira se reajusta (sem buraco). */
+html.sem-custo .kpi-grid, html.sem-custo .kpis, html.sem-custo .mes-kpis, html.sem-custo .cards-grid,
+html.sem-custo .mini-kpis, html.sem-custo .pp-cards {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) !important;
+}
+html.sem-fornecedor .so-fornecedor { display: none !important; }

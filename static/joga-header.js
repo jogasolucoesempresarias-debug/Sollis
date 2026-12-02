@@ -26,6 +26,9 @@
   const MENU = [
     { href: '/', rotulo: 'Dashboard' },
     { href: '/carteira', rotulo: 'Carteira' },
+    { href: '/metas', rotulo: 'Metas' },
+    { href: '/faturamento', rotulo: 'Faturamento', exceto: ['vendedor'] },
+    { href: '/cadastros', rotulo: 'Cadastros', exceto: ['vendedor'] },
     { href: '/vendedores', rotulo: 'Vendedores', exceto: ['vendedor'] },
     { href: '/categorias', rotulo: 'Categorias' },
     { href: '/abc', rotulo: 'Curva ABC' },
@@ -96,6 +99,18 @@
     background: var(--surface2, #1a2235); border: 1px solid var(--border, #1e293b);
   }
   .tema-btn:hover { border-color: var(--accent, #38bdf8); }
+
+  /* Filtro de empresa (Sollis × Active): vale para todas as telas do painel. */
+  .emp-sel { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .emp-sel__rot { font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--text-dim, #94a3b8); margin-right: 2px; }
+  .emp-sel__grp { display: inline-flex; border: 1px solid var(--border, #1e293b); border-radius: 8px; overflow: hidden; }
+  .emp-sel__grp button { cursor: pointer; font-family: inherit; font-size: .8rem; font-weight: 600; line-height: 1;
+    padding: 7px 13px; border: 0; background: var(--surface2, #1a2235); color: var(--text, #e2e8f0); }
+  .emp-sel__grp button + button { border-left: 1px solid var(--border, #1e293b); }
+  .emp-sel__grp button:hover { color: var(--accent, #38bdf8); }
+  .emp-sel__grp button.on { background: var(--accent, #38bdf8); color: #06121f; }
+  .emp-sel__aviso { font-size: .74rem; color: var(--accent, #38bdf8); font-weight: 600; }
   `;
 
   function injetarCSS() {
@@ -110,6 +125,15 @@
   // Renderiza a barra completa nas páginas "donas". Os itens que dependem do usuário nascem
   // ocultos e são revelados depois do /api/me — nunca o contrário, para um erro de rede não
   // acabar exibindo link de administração para quem não é admin.
+  // Item do menu da tela atual: o próprio caminho ou uma subpágina dele (/vendedor/11 → Vendedores).
+  const SUBPAGINAS = { '/vendedores': ['/vendedor/'] };
+  function ativo(href, aqui) {
+    const limpa = s => (s.length > 1 ? s.replace(/\/+$/, '') : s);
+    const h = limpa(href), a = limpa(aqui);
+    if (h === a) return true;
+    return (SUBPAGINAS[h] || []).some(p => a.startsWith(p));
+  }
+
   function montarEsqueleto() {
     const barra = document.querySelector('.top-bar[data-joga-header], .topbar[data-joga-header]');
     if (!barra) return null;
@@ -127,10 +151,12 @@
         </div>
       </div>
       <div class="nav">
-        ${itens.map(i => `<a href="${i.href}" class="btn-sm${i.href === aqui ? ' active' : ''}"
+        ${itens.map(i => `<a href="${i.href}" class="btn-sm${ativo(i.href, aqui) ? ' active' : ''}" ${ativo(i.href, aqui) ? 'aria-current="page"' : ''}
              data-menu="${i.href}" ${i.exceto ? `data-exceto="${i.exceto.join(',')}"` : ''}
              >${i.rotulo}</a>`).join('')}
-        <a href="/admin" class="btn-sm${emAdmin() ? ' active' : ''}" data-so-admin hidden>Admin</a>
+        <a href="/admin/comercial" class="btn-sm${aqui.startsWith('/admin/comercial') ? ' active' : ''}" data-so-admin hidden>Preços e condições</a>
+        <a href="/registro" class="btn-sm${aqui.startsWith('/registro') ? ' active' : ''}" data-so-admin hidden>Registro</a>
+        <a href="/admin" class="btn-sm${emAdmin() && !aqui.startsWith('/admin/comercial') ? ' active' : ''}" data-so-admin hidden>Admin</a>
         <a href="/logout" class="btn-sm">Sair</a>
       </div>`;
     return barra;
@@ -174,7 +200,9 @@
       efetivas.map(a => `<a class="area-sw__item${a === atual ? ' on' : ''}" href="${AREAS[a].href}">
            ${AREAS[a].rotulo}<small>${AREAS[a].dica}</small></a>`).join('') +
       `<div class="area-sw__sep"></div>${itemAdmin}` +
-      `<a class="area-sw__item" href="/portal">Portal de entrada<small>Escolher e fixar a área padrão</small></a>`;
+      // Portal só faz sentido com 2+ áreas (escolher e fixar a padrão); com uma, o login já vai direto
+      (efetivas.length > 1
+        ? `<a class="area-sw__item" href="/portal">Portal de entrada<small>Escolher e fixar a área padrão</small></a>` : '');
 
     const fechar = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
     btn.addEventListener('click', e => {
@@ -268,8 +296,7 @@
     }
 
     // Admin: revelado só para admin (nasce hidden — falha de rede não expõe).
-    const linkAdmin = document.querySelector('[data-so-admin]');
-    if (linkAdmin && me.role === 'admin') linkAdmin.hidden = false;
+    if (me.role === 'admin') document.querySelectorAll('[data-so-admin]').forEach(l => { l.hidden = false; });
 
     // Itens vetados para certos perfis (ex.: vendedor não vê "Vendedores").
     document.querySelectorAll('[data-exceto]').forEach(a => {
@@ -281,6 +308,48 @@
     const temArea = (me.areas || []).includes('comercial');
     if (!temModulo || !temArea) {
       document.querySelectorAll('[data-menu]').forEach(a => { a.style.display = 'none'; });
+    }
+  }
+
+  // ── Filtro de empresa (Sollis × Active) ──────────────────────────────────────────────────
+  // A escolha fica no cookie `empresa` (o servidor lê em toda consulta, inclusive exportações) e
+  // vale para todas as telas do painel. O app do vendedor não usa o filtro.
+  function montarEmpresa(me) {
+    const emps = me.empresas || [];
+    if (emps.length < 2 || document.querySelector('.emp-sel')) return;
+    if (location.pathname.startsWith('/admin') || location.pathname.startsWith('/faturamento')
+        || location.pathname.startsWith('/cadastros')) return;   // telas de operação: sempre as duas
+    const atual = me.empresa || null;
+    const box = document.createElement('div');
+    box.className = 'emp-sel';
+    const opcoes = [{ codigo: null, nome: 'Ambas' }, ...emps];
+    box.innerHTML = '<span class="emp-sel__rot">Empresa</span><span class="emp-sel__grp">' +
+      opcoes.map(o => `<button type="button" data-emp="${o.codigo ?? ''}" class="${(o.codigo ?? null) === atual ? 'on' : ''}">${
+        String(o.nome).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))}</button>`).join('') +
+      '</span>' + (atual ? `<span class="emp-sel__aviso">mostrando só ${
+        (emps.find(e => e.codigo === atual) || {}).nome || ''}</span>` : '');
+    box.addEventListener('click', ev => {
+      const b = ev.target.closest('button[data-emp]');
+      if (!b) return;
+      const v = b.dataset.emp;
+      document.cookie = v ? `empresa=${v}; path=/; max-age=31536000; samesite=lax` : 'empresa=; path=/; max-age=0; samesite=lax';
+      location.reload();
+    });
+    if (atual) {   // textos de "empresa toda" das telas passam a dizer qual empresa está na tela
+      const nome = (emps.find(e => e.codigo === atual) || {}).nome || '';
+      const ajustar = () => document.querySelectorAll('.chips-empty').forEach(el => {
+        if (el.textContent.includes('(empresa toda)')) el.textContent = el.textContent.replace('(empresa toda)', `(só ${nome})`);
+      });
+      ajustar();
+      new MutationObserver(() => requestAnimationFrame(ajustar)).observe(document.body, { childList: true, subtree: true });
+    }
+    const ancora = document.getElementById('biRefresh') || document.getElementById('userInfo');
+    if (ancora && ancora.parentNode) {
+      const wrap = document.createElement('div');
+      wrap.appendChild(box);
+      ancora.parentNode.insertBefore(wrap, ancora.nextSibling);
+    } else {
+      (document.querySelector('.top-bar, .topbar, header') || document.body).appendChild(box);
     }
   }
 
@@ -299,6 +368,10 @@
       .then(r => (r.ok ? r.json() : null))
       .then(me => {
         if (!me || !me.ok) return;
+        if (me.sem_custo) ocultarCusto();
+        if (me.sem_fornecedor) ocultarFornecedor();
+        if (me.um_supervisor) ocultarSupervisor();
+        montarEmpresa(me);
         aplicarPerfil(me);
         montarConta(me);
         montarToggleTema();
@@ -311,6 +384,112 @@
         montarSeletor(efetivas, me.role === 'admin');
       })
       .catch(() => { /* cabeçalho é acessório: falha não pode derrubar a página */ });
+  }
+
+  // ── Base sem custo (SEM_CUSTO=1 no servidor) ─────────────────────────────────────────────
+  // A base de vendas não traz custo: lucro = venda e margem = 100% seriam números falsos. Em vez de
+  // mexer tela a tela, some aqui toda coluna cujo cabeçalho começa por Lucro/Margem e todo cartão
+  // cujo rótulo começa assim. Vale também para o que a página desenha depois (MutationObserver).
+  const RE_CUSTO = /^(seu\s+)?(lucro|margem|mg\b|custo|valor\s+m[eé]dio\s*\/\s*kg)/i;  // R$/kg: base sem peso
+  function ocultarColunas(raiz, re = RE_CUSTO) {
+    raiz.querySelectorAll('th').forEach(th => {
+      if (th.dataset.semCusto || !re.test(th.textContent.trim())) return;
+      th.dataset.semCusto = '1';
+      const tabela = th.closest('table');
+      const idx = th.cellIndex;
+      if (!tabela || idx < 0) { th.style.display = 'none'; return; }
+      const linhaTh = th.parentElement;
+      if (linhaTh.cells.length !== tabela.rows[tabela.rows.length - 1].cells.length && tabela.rows.length > 1) {
+        th.style.display = 'none';   // cabeçalho com colspan: só o título some
+        return;
+      }
+      tabela.dataset.semCustoCols = ((tabela.dataset.semCustoCols || '') + ',' + idx);
+    });
+    raiz.querySelectorAll('table[data-sem-custo-cols]').forEach(t => {
+      const cols = new Set(t.dataset.semCustoCols.split(',').filter(Boolean).map(Number));
+      for (const row of t.rows) cols.forEach(i => { if (row.cells[i]) row.cells[i].style.display = 'none'; });
+    });
+  }
+  function ocultarCartoes(raiz) {
+    raiz.querySelectorAll('.label, .l, .kpi-label, .card-label').forEach(el => {
+      if (el.dataset.semCusto || !RE_CUSTO.test(el.textContent.trim())) return;
+      el.dataset.semCusto = '1';
+      const cartao = el.closest('.kpi, .kpi-card, .card, .metric, .stat, .tile') || el.parentElement;
+      if (cartao && cartao !== document.body) cartao.style.display = 'none';
+    });
+  }
+  // Gráficos: tira a série "Lucro"/"Margem" (dataset) e a categoria do eixo (ex.: YoY com
+  // Receita/Lucro/Positivação) de QUALQUER gráfico Chart.js da página.
+  const RE_SERIE_CUSTO = /^(seu\s+)?(lucro|margem)/i;
+  const pluginSemCusto = {
+    id: 'jogaSemCusto',
+    beforeUpdate(chart) {
+      if (!document.documentElement.classList.contains('sem-custo')) return;
+      const d = chart.data || {};
+      (d.datasets || []).forEach(ds => { if (RE_SERIE_CUSTO.test(String(ds.label || '').trim())) ds.hidden = true; });
+      const labels = d.labels || [];
+      for (let i = labels.length - 1; i >= 0; i--) {
+        if (!RE_SERIE_CUSTO.test(String(labels[i] || '').trim())) continue;
+        labels.splice(i, 1);
+        (d.datasets || []).forEach(ds => { if (Array.isArray(ds.data)) ds.data.splice(i, 1);
+          ['backgroundColor', 'borderColor'].forEach(k => { if (Array.isArray(ds[k])) ds[k].splice(i, 1); }); });
+      }
+    },
+  };
+  // a legenda também não mostra a série escondida
+  function registrarPluginGraficos() {
+    if (!window.Chart || window.Chart.__jogaSemCusto) return;
+    window.Chart.register(pluginSemCusto);
+    window.Chart.__jogaSemCusto = true;
+    const filtroAntigo = window.Chart.defaults.plugins.legend.labels.filter;
+    window.Chart.defaults.plugins.legend.labels.filter = (item, data) =>
+      !(document.documentElement.classList.contains('sem-custo') && RE_SERIE_CUSTO.test(String(item.text || '').trim()))
+      && (filtroAntigo ? filtroAntigo(item, data) : true);
+  }
+  registrarPluginGraficos();
+  document.addEventListener('DOMContentLoaded', registrarPluginGraficos);
+
+  function ocultarCusto() {
+    document.documentElement.classList.add('sem-custo');
+    registrarPluginGraficos();
+    if (window.Chart && window.Chart.instances) Object.values(window.Chart.instances).forEach(ch => { try { ch.update(); } catch (e) {} });
+    const varrer = () => { ocultarColunas(document); ocultarCartoes(document); };
+    varrer();
+    let pend = false;
+    new MutationObserver(() => {
+      if (pend) return;
+      pend = true;
+      requestAnimationFrame(() => { pend = false; varrer(); });
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+
+  // Fornecedor: em fabricante (Sollis) o "fornecedor" do produto vendido é a própria divisão — o
+  // filtro só repetia o Departamento. SEM_FORNECEDOR=1 esconde o filtro (.so-fornecedor) e a coluna.
+  // Um supervisor só: some o filtro de time (rótulo "Supervisor"/"Time (supervisor)") e a coluna de time.
+  function ocultarSupervisor() {
+    document.documentElement.classList.add('um-supervisor');
+    const reCol = /^(time \(supervisor\)|supervisor|time)$/i, reRot = /supervisor/i;
+    const varrer = () => {
+      ocultarColunas(document, reCol);
+      document.querySelectorAll('label').forEach(l => {
+        if (l.dataset.umSup || !reRot.test(l.textContent)) return;
+        // cadastro de usuário (admin) e formulários: o campo de time continua (é ele que dá o acesso do supervisor)
+        if (location.pathname.startsWith('/admin') || l.closest('form, dialog, .modal, .modal-bg, .drawer')) return;
+        l.dataset.umSup = '1';
+        const bloco = l.parentElement;
+        // só some o bloco se ele for "rótulo + campo" (não esconder um formulário inteiro por engano)
+        if (bloco && bloco.querySelectorAll('select, input').length === 1 && bloco.querySelectorAll('label').length === 1) bloco.style.display = 'none';
+      });
+    };
+    varrer();
+    new MutationObserver(() => requestAnimationFrame(varrer)).observe(document.body, { childList: true, subtree: true });
+  }
+
+  function ocultarFornecedor() {
+    document.documentElement.classList.add('sem-fornecedor');
+    const re = /^fornecedor$/i, varrer = () => ocultarColunas(document, re);
+    varrer();
+    new MutationObserver(() => requestAnimationFrame(varrer)).observe(document.body, { childList: true, subtree: true });
   }
 
   iniciar();

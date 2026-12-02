@@ -116,7 +116,7 @@
   <div class="regua" id="regua">
     <strong id="r_escopo">Seu time</strong> — produtos ranqueados pela <strong>venda líquida</strong> · <strong id="r_periodo">últimos 12 meses</strong>
     (régua de <strong>quem vendeu</strong>). Classe <strong>A</strong> = itens que fazem 80% da venda · <strong>B</strong> = até 95% · <strong>C</strong> = a cauda.
-    Margem = lucro ÷ venda líquida no período. <span id="r_aviso_janela"></span> <span id="r_aviso_cliente"></span>
+    <span class="so-custo">Margem = lucro ÷ venda líquida no período.</span> <span id="r_aviso_janela"></span> <span id="r_aviso_cliente"></span>
     Clique num cartão ou na classe para filtrar; clique no produto para ver a série no time.
   </div>
   <div id="avisoAmostra" class="aviso hidden"></div>
@@ -130,7 +130,7 @@
       <label>Departamento</label>
       <select id="f_depto" onchange="onFiltroTela()"><option value="">Todos</option></select>
     </div>
-    <div class="ff">
+    <div class="ff so-fornecedor">
       <label>Fornecedor</label>
       <input list="dl_fornec" id="f_fornec" placeholder="Todos · digite" autocomplete="off" onchange="onFiltroTela()">
       <datalist id="dl_fornec"></datalist>
@@ -439,11 +439,11 @@ function renderKpis() {
   for (const k of ['A', 'B', 'C']) {
     document.getElementById('k_' + k).textContent = NUM.format(c[k].qt) + ' itens';
     document.getElementById('k_' + k + '_sub').innerHTML =
-      `${BRL.format(c[k].venda)} · ${PCT1(c[k].pct_venda)} da venda · margem <span class="mg">${PCT1(c[k].margem)}</span>`;
+      `${BRL.format(c[k].venda)} · ${PCT1(c[k].pct_venda)} da venda<span class="so-custo"> · margem <span class="mg">${PCT1(c[k].margem)}</span></span>`;
   }
   document.getElementById('k_conc').textContent = PCT1(r.concentracao_pct_itens);
-  document.getElementById('k_conc_sub').textContent = `${NUM.format(c.A.qt)} de ${NUM.format(r.total_produtos)} itens fazem 80% de ${BRL.format(r.total_venda)}`
-    + (r.margem != null ? ` · margem do escopo ${PCT1(r.margem)}` : '');
+  document.getElementById('k_conc_sub').innerHTML = `${NUM.format(c.A.qt)} de ${NUM.format(r.total_produtos)} itens fazem 80% de ${BRL.format(r.total_venda)}`
+    + (r.margem != null ? `<span class="so-custo"> · margem do escopo ${PCT1(r.margem)}</span>` : '');
 }
 
 function popularFiltros() {

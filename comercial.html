@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Preços e condições</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="/static/fetch-resiliente.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .top-bar { padding: 14px 26px; display: flex; justify-content: space-between; align-items: center;
+             gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: rgba(var(--surface-rgb), 0.7); }
+  .top-bar .brand { display: flex; align-items: center; gap: 12px; }
+  .top-bar .brand .mark { width: 36px; height: 36px; border-radius: 8px; }
+  .top-bar h1 { font-size: 1.3rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .meta { font-size: 0.74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+  .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn-sm { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+    font-family: 'DM Sans', sans-serif; font-weight: 500; font-size: 0.78rem; border-radius: 7px; cursor: pointer;
+    text-decoration: none; display: inline-block; }
+  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .container { max-width: 1320px; margin: 0 auto; padding: 24px 22px 60px; }
+  h2 { font-size: 1.3rem; margin-bottom: 4px; }
+  .sub { color: var(--text-dim); font-size: .85rem; margin-bottom: 14px; line-height: 1.5; }
+  .abas { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+  .abas button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--text-dim); padding: 10px 14px;
+    font: inherit; font-weight: 600; cursor: pointer; }
+  .abas button.on { color: var(--accent); border-bottom-color: var(--accent); }
+  .linha-ctl { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  input:not([type=checkbox]):not([type=radio]), select, textarea { background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-family: inherit; font-size: .88rem; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  .painel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 4px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { font-size: .68rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); font-weight: 600; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-family: 'JetBrains Mono', monospace; white-space: nowrap; }
+  tr.grupo td { background: var(--surface2); font-size: .7rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); font-weight: 700; }
+  tbody tr.lin { cursor: pointer; } tbody tr.lin:hover td { background: var(--surface2); }
+  .dim { color: var(--text-dim); font-size: .78rem; }
+  .badge { font-size: .68rem; padding: 2px 8px; border-radius: 20px; display: inline-block; white-space: nowrap; }
+  .b-off { background: rgba(var(--gray-rgb), .3); color: var(--text-dim); }
+  .b-fora { background: rgba(var(--orange-rgb), .16); color: var(--orange); }
+  .b-ok { background: rgba(var(--green-rgb), .16); color: var(--green); }
+  .vazio { color: var(--text-dim); padding: 26px; text-align: center; }
+  .btn { padding: 9px 16px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface2); color: var(--text);
+         font: inherit; font-weight: 600; cursor: pointer; }
+  .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--sobre-accent); }
+  .msg { font-size: .85rem; margin-top: 8px; } .msg.erro { color: var(--red); } .msg.ok { color: var(--green); }
+  .fundo { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; z-index: 50; }
+  .gaveta { position: fixed; top: 0; right: 0; bottom: 0; width: min(600px, 100%); background: var(--bg); border-left: 1px solid var(--border);
+            overflow-y: auto; padding: 22px; z-index: 51; display: none; }
+  .aberta .fundo, .aberta .gaveta { display: block; }
+  .fechar { float: right; }
+  .bloco { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-top: 14px; }
+  .bloco h4 { font-size: .72rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); margin-bottom: 8px; }
+  .grade { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+  .grade .inteira { grid-column: 1 / -1; }
+  .grade label { font-size: .68rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); display: block; margin-bottom: 3px; }
+  .grade input, .grade select, .grade textarea { width: 100%; }
+  .ev { font-size: .8rem; padding: 6px 0; border-bottom: 1px dashed var(--border); } .ev:last-child { border-bottom: 0; }
+  .cond input { width: 100%; }
+  .param { display: grid; grid-template-columns: 1fr 160px; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--border); }
+  .param:last-child { border-bottom: 0; }
+  @media (max-width: 760px) { .grade, .param { grid-template-columns: 1fr; } }
+
+  /* tabela com rolagem própria: barra lateral sempre à vista e cabeçalho fixo */
+  .painel { max-height: calc(100vh - 170px); overflow: auto; }
+  .painel thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+  td.quebra { overflow-wrap: anywhere; min-width: 160px; max-width: 320px; }
+</style>
+</head>
+<!-- Só admin (rotas /api/admin/*). Sem dado embutido. Toda gravação pede motivo opcional e vai ao registro. -->
+<body data-page="comercial">
+<div class="top-bar" data-joga-header data-titulo="Preços e condições"></div>
+<script src="/static/joga-header.js"></script>
+
+<div class="container">
+  <h2>Preços e condições comerciais</h2>
+  <div class="sub">O que estiver aqui é o que o app do vendedor usa no pedido: preço de referência, condições (prazo e desconto)
+    e as regras comerciais. Toda alteração fica no registro, com quem mudou, quando, o valor anterior e o motivo.</div>
+  <div class="abas">
+    <button data-aba="precos" class="on" onclick="aba('precos')">Preços dos produtos</button>
+    <button data-aba="condicoes" onclick="aba('condicoes')">Condições comerciais</button>
+    <button data-aba="registro" onclick="aba('registro')">Registro de alterações</button>
+  </div>
+
+  <section id="s_precos">
+    <div class="linha-ctl">
+      <input type="text" id="q" placeholder="Buscar produto ou grupo" style="flex:1;min-width:220px" autocomplete="off">
+      <select id="fprec"><option value="">Todos os produtos</option><option value="tabela">Na tabela (ativos)</option>
+        <option value="fora">Fora da tabela / sem preço</option><option value="inativo">Desativados</option></select>
+    </div>
+    <div class="painel"><table>
+      <thead><tr><th>Produto</th><th class="num">Varejo</th><th class="num">Atacado</th><th class="num">IPI</th><th class="num">Meta</th>
+        <th class="num">Último praticado</th><th>Situação</th></tr></thead>
+      <tbody id="tPrecos"><tr><td colspan="7" class="vazio">Carregando…</td></tr></tbody></table></div>
+  </section>
+
+  <section id="s_condicoes" hidden>
+    <div class="bloco"><h4>Condições de pagamento (aparecem no pedido)</h4>
+      <div class="painel" style="border:0;padding:0"><table>
+        <thead><tr><th>Nome no pedido</th><th>Descrição</th><th class="num">Desconto %</th><th class="num">Ordem</th><th>Ativa</th><th></th></tr></thead>
+        <tbody id="tCond"></tbody></table></div>
+      <div class="msg" id="mCond"></div>
+    </div>
+    <div class="bloco"><h4>Regras comerciais</h4><div id="params"></div>
+      <div style="display:flex;gap:10px;margin-top:10px;align-items:center;flex-wrap:wrap">
+        <input type="text" id="motivoParam" placeholder="Motivo da mudança (opcional)" style="flex:1;min-width:220px">
+        <button class="btn pri" onclick="salvarParametros()">Salvar regras</button></div>
+      <div class="msg" id="mParam"></div>
+    </div>
+  </section>
+
+  <section id="s_registro" hidden>
+    <div class="linha-ctl">
+      <select id="fent" onchange="carregarRegistro()"><option value="">Tudo</option><option value="preco">Preços</option>
+        <option value="condicao">Condições</option><option value="parametro">Regras</option></select>
+    </div>
+    <div class="painel"><table>
+      <thead><tr><th>Quando</th><th>Quem</th><th>O quê</th><th>Campo</th><th>Antes</th><th>Depois</th><th>Motivo</th></tr></thead>
+      <tbody id="tReg"><tr><td colspan="7" class="vazio">Carregando…</td></tr></tbody></table></div>
+  </section>
+</div>
+
+<div id="gav"><div class="fundo" onclick="fechar()"></div><div class="gaveta" id="gaveta"></div></div>
+
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const BRL = v => v == null ? '—' : Number(v).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+const NUM = (v, d = 2) => v == null ? '' : Number(v).toLocaleString('pt-BR', {maximumFractionDigits: d});
+const hora = s => s ? new Date(s).toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}) : '';
+const ENT = {preco: 'Preço', condicao: 'Condição', parametro: 'Regra'};
+let PRODUTOS = [], COND = [], PARAMS = {};
+
+async function api(url, opts) {
+  const r = await fetch(url, Object.assign({credentials: 'same-origin', headers: {'Content-Type': 'application/json'}}, opts || {}));
+  const j = await r.json().catch(() => ({ok: false, error: 'Resposta inválida do servidor'}));
+  if (!r.ok || !j.ok) throw new Error(j.error || ('Erro ' + r.status));
+  return j;
+}
+function aba(n) {
+  document.querySelectorAll('.abas button').forEach(b => b.classList.toggle('on', b.dataset.aba === n));
+  ['precos', 'condicoes', 'registro'].forEach(s => document.getElementById('s_' + s).hidden = s !== n);
+  if (n === 'registro') carregarRegistro();
+  if (n === 'condicoes') carregarCondicoes();
+}
+
+// ── preços ──
+async function carregarPrecos() {
+  try { PRODUTOS = (await api('/api/admin/precos')).produtos; pintarPrecos(); }
+  catch (e) { document.getElementById('tPrecos').innerHTML = `<tr><td colspan="7" class="vazio">${esc(e.message)}</td></tr>`; }
+}
+function pintarPrecos() {
+  const q = document.getElementById('q').value.trim().toLowerCase(), f = document.getElementById('fprec').value;
+  const l = PRODUTOS.filter(p => (!q || `${p.descricao} ${p.grupo || ''}`.toLowerCase().includes(q))
+    && (!f || (f === 'tabela' && p.na_tabela && p.ativo) || (f === 'fora' && (!p.na_tabela || p.varejo == null)) || (f === 'inativo' && p.na_tabela && !p.ativo)));
+  let grupo, html = '';
+  for (const p of l) {
+    const g = p.na_tabela ? (p.grupo || 'Sem grupo') : 'Fora da tabela de preços';
+    if (g !== grupo) { grupo = g; html += `<tr class="grupo"><td colspan="7">${esc(g)}</td></tr>`; }
+    const sit = !p.na_tabela ? '<span class="badge b-fora">fora da tabela</span>' : !p.ativo ? '<span class="badge b-off">desativado</span>'
+      : p.varejo == null ? '<span class="badge b-fora">sem preço</span>' : '<span class="badge b-ok">na tabela</span>';
+    html += `<tr class="lin" onclick="abrirPreco(${p.codprod})"><td><b>${esc(p.descricao)}</b> <span class="dim">${esc(p.unidade || '')}</span></td>
+      <td class="num">${BRL(p.varejo)}</td><td class="num">${BRL(p.atacado)}</td><td class="num">${p.ipi_pct ? NUM(p.ipi_pct) + '%' : '—'}</td>
+      <td class="num">${p.meta != null ? NUM(p.meta, 0) : '—'}</td>
+      <td class="num">${p.ultimo_preco != null ? BRL(p.ultimo_preco) : '—'}${p.ultima_venda ? `<div class="dim">${new Date(p.ultima_venda + 'T12:00').toLocaleDateString('pt-BR')}</div>` : ''}</td>
+      <td>${sit}</td></tr>`;
+  }
+  document.getElementById('tPrecos').innerHTML = html || '<tr><td colspan="7" class="vazio">Nenhum produto.</td></tr>';
+}
+document.getElementById('q').addEventListener('input', pintarPrecos);
+document.getElementById('fprec').addEventListener('change', pintarPrecos);
+
+async function abrirPreco(cod, msg, tipo) {
+  const p = PRODUTOS.find(x => x.codprod === cod); if (!p) return;
+  document.getElementById('gav').classList.add('aberta');
+  let hist = [];
+  try { hist = (await api('/api/admin/alteracoes?entidade=preco&chave=' + cod + '&limit=50')).alteracoes; } catch (e) {}
+  const v = x => x == null ? '' : String(x).replace('.', ',');
+  document.getElementById('gaveta').innerHTML = `<button class="btn-sm fechar" onclick="fechar()">Fechar</button>
+    <h3 style="font-size:1.15rem">${esc(p.descricao)}</h3><div class="dim">cód. ${p.codprod}${p.unidade ? ' · ' + esc(p.unidade) : ''}${p.ultimo_preco != null ? ' · último praticado ' + BRL(p.ultimo_preco) : ''}</div>
+    <div class="bloco"><h4>${p.na_tabela ? 'Preço' : 'Incluir na tabela de preços'}</h4><form id="fp" class="grade" onsubmit="return false">
+      <div class="inteira"><label>Produto</label><input name="descricao" value="${esc(p.descricao)}"></div>
+      <div class="inteira"><label>Grupo</label><input name="grupo" value="${esc(p.grupo || '')}" list="dlGrupos"></div>
+      <div><label>Varejo (R$)</label><input name="varejo" inputmode="decimal" value="${v(p.varejo)}"></div>
+      <div><label>Atacado (R$)</label><input name="atacado" inputmode="decimal" value="${v(p.atacado)}"></div>
+      <div><label>IPI %</label><input name="ipi_pct" inputmode="decimal" value="${v(p.ipi_pct)}"></div>
+      <div><label>Meta (qtd/mês)</label><input name="meta" inputmode="decimal" value="${v(p.meta)}"></div>
+      <div><label>Coluna extra da tabela</label><input name="col_extra" inputmode="decimal" value="${v(p.col_extra)}"></div>
+      <div><label>Situação</label><select name="ativo"><option value="1" ${p.ativo || !p.na_tabela ? 'selected' : ''}>Ativo (aparece no pedido)</option><option value="0" ${p.na_tabela && !p.ativo ? 'selected' : ''}>Desativado</option></select></div>
+      <div class="inteira"><label>Motivo da mudança (opcional, vai para o registro)</label><input name="motivo" placeholder="Ex.: reajuste de dezembro"></div>
+    </form>
+    <datalist id="dlGrupos">${[...new Set(PRODUTOS.map(x => x.grupo).filter(Boolean))].map(g => `<option value="${esc(g)}">`).join('')}</datalist>
+    <div style="margin-top:12px"><button class="btn pri" onclick="salvarPreco(${p.codprod})">${p.na_tabela ? 'Salvar' : 'Incluir na tabela'}</button></div>
+    <div class="msg ${tipo || ''}" id="mp">${esc(msg || '')}</div></div>
+    <div class="bloco"><h4>Histórico deste produto</h4>${hist.map(h => `<div class="ev"><span class="dim">${hora(h.quando)}</span> · <b>${esc(h.campo)}</b>: ${esc(h.antes ?? '(vazio)')} → ${esc(h.depois ?? '(vazio)')}
+      ${h.usuario ? `<span class="dim">— ${esc(h.usuario)}</span>` : ''}${h.motivo ? `<div class="dim">Motivo: ${esc(h.motivo)}</div>` : ''}</div>`).join('') || '<span class="dim">Nenhuma alteração registrada.</span>'}</div>`;
+}
+async function salvarPreco(cod) {
+  const f = document.getElementById('fp'), m = document.getElementById('mp');
+  const campos = {descricao: f.descricao.value, grupo: f.grupo.value, varejo: f.varejo.value, atacado: f.atacado.value,
+    ipi_pct: f.ipi_pct.value || '0', meta: f.meta.value, col_extra: f.col_extra.value, ativo: f.ativo.value === '1'};
+  m.className = 'msg'; m.textContent = 'Salvando…';
+  try {
+    const j = await api('/api/admin/precos/' + cod, {method: 'POST', body: JSON.stringify({campos, motivo: f.motivo.value})});
+    await carregarPrecos();
+    abrirPreco(cod, j.mudou.length ? `Salvo (${j.mudou.length} campo(s)) — já vale no app do vendedor.` : 'Nada mudou.', 'ok');
+  } catch (e) { m.className = 'msg erro'; m.textContent = e.message; }
+}
+function fechar() { document.getElementById('gav').classList.remove('aberta'); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });
+
+// ── condições e regras ──
+async function carregarCondicoes() {
+  try { const j = await api('/api/admin/condicoes'); COND = j.condicoes; PARAMS = j.parametros; pintarCondicoes(); }
+  catch (e) { document.getElementById('mCond').textContent = e.message; }
+}
+function linhaCond(c) {
+  const id = c ? c.id : 'novo';
+  return `<tr class="cond" data-id="${id}">
+    <td><input name="nome" value="${esc(c ? c.nome : '')}" placeholder="${c ? '' : 'Nova: ex. 30/60/90/120'}"></td>
+    <td><input name="descricao" value="${esc(c && c.descricao || '')}" placeholder="Opcional"></td>
+    <td class="num"><input name="desconto_pct" inputmode="decimal" style="width:80px;text-align:right" value="${c ? String(c.desconto_pct).replace('.', ',') : '0'}"></td>
+    <td class="num"><input name="ordem" inputmode="numeric" style="width:64px;text-align:right" value="${c ? c.ordem : (COND.length + 1) * 10}"></td>
+    <td><select name="ativo"><option value="1" ${!c || c.ativo ? 'selected' : ''}>Sim</option><option value="0" ${c && !c.ativo ? 'selected' : ''}>Não</option></select></td>
+    <td><button class="btn${c ? '' : ' pri'}" onclick="salvarCond('${id}')">${c ? 'Salvar' : 'Adicionar'}</button></td></tr>`;
+}
+function pintarCondicoes() {
+  document.getElementById('tCond').innerHTML = COND.map(linhaCond).join('') + linhaCond(null);
+  document.getElementById('params').innerHTML = Object.entries(PARAMS).map(([k, p]) =>
+    `<div class="param"><label for="p_${k}">${esc(p.rotulo)}</label><input id="p_${k}" data-param="${k}" value="${esc(String(p.valor).replace('.', ','))}" ${p.tipo === 'numero' ? 'inputmode="decimal"' : ''}></div>`).join('');
+}
+async function salvarCond(id) {
+  const tr = document.querySelector(`tr.cond[data-id="${id}"]`), m = document.getElementById('mCond');
+  const campos = {}; tr.querySelectorAll('input,select').forEach(i => campos[i.name] = i.name === 'ativo' ? i.value === '1' : i.value);
+  const motivo = id === 'novo' ? '' : (prompt('Motivo da mudança (opcional):') || '');
+  m.className = 'msg'; m.textContent = 'Salvando…';
+  try {
+    const j = await api('/api/admin/condicoes', {method: 'POST', body: JSON.stringify({id: id === 'novo' ? null : Number(id), campos, motivo})});
+    COND = j.condicoes; PARAMS = j.parametros; pintarCondicoes();
+    m.className = 'msg ok'; m.textContent = 'Salvo — o app do vendedor passa a usar na próxima vez que abrir.';
+  } catch (e) { m.className = 'msg erro'; m.textContent = e.message; }
+}
+async function salvarParametros() {
+  const m = document.getElementById('mParam'), parametros = {};
+  document.querySelectorAll('[data-param]').forEach(i => parametros[i.dataset.param] = i.value);
+  m.className = 'msg'; m.textContent = 'Salvando…';
+  try {
+    const j = await api('/api/admin/parametros-comerciais', {method: 'POST', body: JSON.stringify({parametros, motivo: document.getElementById('motivoParam').value})});
+    PARAMS = j.parametros; pintarCondicoes();
+    m.className = 'msg ok'; m.textContent = j.mudou.length ? `Salvo (${j.mudou.length} regra(s)).` : 'Nada mudou.';
+  } catch (e) { m.className = 'msg erro'; m.textContent = e.message; }
+}
+
+// ── registro ──
+async function carregarRegistro() {
+  const t = document.getElementById('tReg');
+  try {
+    const j = await api('/api/admin/alteracoes?limit=500&entidade=' + document.getElementById('fent').value);
+    t.innerHTML = j.alteracoes.map(a => `<tr><td class="dim" style="white-space:nowrap">${hora(a.quando)}</td><td>${esc(a.usuario || '')}</td>
+      <td><span class="dim">${ENT[a.entidade] || a.entidade}</span> · ${esc(a.descricao || a.chave)}</td><td>${esc(a.campo)}</td>
+      <td>${esc(a.antes ?? '—')}</td><td><b>${esc(a.depois ?? '—')}</b></td><td class="dim">${esc(a.motivo || '')}</td></tr>`).join('')
+      || '<tr><td colspan="7" class="vazio">Nenhuma alteração ainda.</td></tr>';
+  } catch (e) { t.innerHTML = `<tr><td colspan="7" class="vazio">${esc(e.message)}</td></tr>`; }
+}
+carregarPrecos();
+</script>
+</body>
+</html>

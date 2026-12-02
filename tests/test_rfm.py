@@ -21,9 +21,18 @@ def test_ciclo_pessoal_mediana_simples():
 
 
 def test_ciclo_pessoal_floor_7():
-    # Datas muito próximas (intervalo 1d) -> floor 7
-    datas = ['2026-05-01', '2026-05-02', '2026-05-03']
+    # Reposições a cada 5 dias -> mediana 5 -> floor 7
+    datas = ['2026-05-01', '2026-05-06', '2026-05-11']
     assert ciclo_pessoal(datas) == 7
+
+
+def test_ciclo_pessoal_junta_notas_a_ate_3_dias():
+    # Sollis 25/11: reposição a cada ~20 dias, às vezes em duas notas (30/09 + 02/10). Sem juntar
+    # dava "a cada ~9 dias"; juntando, as notas coladas contam como uma reposição.
+    datas = ['2026-09-10', '2026-09-30', '2026-10-02', '2026-10-21', '2026-10-23', '2026-11-10']
+    assert ciclo_pessoal(datas) == 20
+    # notas no mesmo intervalo de 3 dias = uma reposição só -> sem intervalo
+    assert ciclo_pessoal(['2026-05-01', '2026-05-02', '2026-05-03']) is None
 
 
 def test_ciclo_pessoal_uma_compra_retorna_none():

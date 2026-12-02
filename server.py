@@ -21,7 +21,7 @@ import resend
 from concurrent.futures import ThreadPoolExecutor
 from flask import (
     Flask, Response, jsonify, send_from_directory,
-    request, session, redirect, stream_with_context
+    request, session, redirect, stream_with_context, g, has_request_context
 )
 from flask_cors import CORS
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -141,7 +141,76 @@ def _cache_ns(key):
     fonte = CONFIG['data_source']
     if fonte == 'postgres':
         fonte += ':' + os.getenv('ANALYTICS_DB_NAME', 'joga_demo')
-    return f'{fonte}:{key}'
+    emp = _empresa_req()
+    ger = _geracao_cache()
+    pre = f'{fonte}:g{ger}' if ger else fonte
+    return f'{pre}:{key}' if not emp else f'{pre}:emp{emp}:{key}'
+
+
+def _geracao_cache():
+    """Geração do cache de dados. Trocar o vendedor (ou outra mudança que vale para tudo) INCREMENTA a
+    geração em vez de só apagar chaves: um cálculo que já estava rodando antes da troca (a carteira leva
+    ~13 s) grava na geração velha, que ninguém mais lê — senão ele regravava o dado antigo depois da limpeza."""
+    if has_request_context() and 'geracao_cache' in g:
+        return g.geracao_cache
+    try:
+        v = int(_R.get('multpel:cache:geracao') or 0)
+    except (redis.RedisError, ValueError):
+        v = 0
+    if has_request_context():
+        g.geracao_cache = v
+    return v
+
+
+def _cache_ns_todas(padrao):
+    """Padrões de chave para as duas empresas e para "as duas" (invalidação)."""
+    fonte = CONFIG['data_source']
+    if fonte == 'postgres':
+        fonte += ':' + os.getenv('ANALYTICS_DB_NAME', 'joga_demo')
+    return [f'{fonte}:{padrao}', f'{fonte}:emp*:{padrao}']
+
+
+# ── filtro de empresa (Sollis × Active) ──
+# O painel guarda a escolha no cookie `empresa` (1, 2 ou vazio = as duas). Vale só para LEITURA (GET) e
+# nunca para o app do vendedor (cabeçalho X-App: vendas), que trabalha com as duas empresas.
+def _empresa_req():
+    if not has_request_context():
+        return None
+    if 'empresa_req' in g:
+        return g.empresa_req
+    emp = None
+    v = (request.cookies.get('empresa') or '').strip()
+    if v.isdigit() and request.method == 'GET' and request.headers.get('X-App') != 'vendas' \
+            and not request.path.startswith(_SEM_FILTRO_EMPRESA):
+        emp = int(v) if int(v) in _empresas_validas() else None
+    g.empresa_req = emp
+    return emp
+
+
+# app do vendedor e telas de operação (fila, cadastros, admin, preços) trabalham sempre com as duas
+_SEM_FILTRO_EMPRESA = ('/api/vendas/', '/vendas', '/api/faturamento', '/faturamento', '/api/cadastro', '/cadastros',
+                       '/api/admin', '/admin')
+_EMPRESAS = {'em': 0.0, 'v': {}}
+
+
+def _empresas_validas():
+    """{codfilial: nome} da base analítica (cache de 10 min)."""
+    if time.time() - _EMPRESAS['em'] < 600:
+        return _EMPRESAS['v']
+    v = {}
+    try:
+        with provider_sql._conectar() as ac, ac.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.empresa')")
+            if cur.fetchone()[0]:
+                cur.execute("SELECT codfilial, nome FROM public.empresa ORDER BY codfilial")
+                v = {int(str(c).strip()): n for c, n in cur.fetchall() if str(c).strip().isdigit()}
+    except Exception as e:  # noqa: BLE001
+        print(f"[empresa] lista indisponível ({e})")
+    _EMPRESAS.update(em=time.time(), v=v)
+    return v
+
+
+provider_sql.EMPRESA_ATUAL = _empresa_req
 
 
 def _cache_get(key):
@@ -566,7 +635,41 @@ def aplicar_rbac_dax():
 def _rbac_sql():
     """RBAC atual como dict pro provider_sql (modo DATA_SOURCE=postgres). Espelha aplicar_rbac_dax."""
     return {'role': session.get('role'), 'codusur': session.get('codusur'),
+            'codusurs': _meus_codusur() if session.get('codusur') is not None else None,
             'supervisores': _session_supervisores()}
+
+
+def _nome_norm(s):
+    import unicodedata
+    s = unicodedata.normalize('NFKD', str(s or '')).encode('ascii', 'ignore').decode()
+    return ' '.join(s.lower().split())
+
+
+def _duplas():
+    """{codusur da dupla: [codusur dos membros]}. Dupla = vendedor cujo nome junta dois ("Ana/Beto"):
+    a carteira é compartilhada; cada membro vê os clientes dela e a meta conta para quem tirou o pedido."""
+    vmap = _carregar_vendedores_map() or {}
+    por_nome = {_nome_norm(v.get('nome')): int(k) for k, v in vmap.items() if '/' not in str(v.get('nome') or '')}
+    out = {}
+    for k, v in vmap.items():
+        nome = str(v.get('nome') or '')
+        if '/' in nome:
+            membros = [por_nome[_nome_norm(p)] for p in nome.split('/') if _nome_norm(p) in por_nome]
+            if membros:
+                out[int(k)] = membros
+    return out
+
+
+def _meus_codusur():
+    """Códigos que o vendedor logado enxerga: o dele + as duplas de que faz parte."""
+    cu = session.get('codusur')
+    if cu is None:
+        return []
+    try:
+        cu = int(cu)
+    except (TypeError, ValueError):
+        return []
+    return [cu] + sorted(d for d, membros in _duplas().items() if cu in membros)
 
 
 def rbac_devol_dax():
@@ -770,6 +873,72 @@ def _log_background(rota, duracao_ms=None, erro=None):
         conn.close()
     except Exception:
         pass
+
+
+# ── Registro de TODA gravação (POST/PUT/PATCH/DELETE) — "quem mexeu em quê" ──
+# Um ponto só, como o registro de downloads: pega também as rotas que ainda não existem. Os históricos
+# de cada área (cadastro, vendedor, preços, pedidos, usuários) guardam o antes/depois; este guarda a AÇÃO
+# (quem, quando, rota, resultado e o que foi enviado, sem senha/token).
+_REG_DDL = """
+CREATE TABLE IF NOT EXISTS registro_acao (
+    id           BIGSERIAL PRIMARY KEY,
+    quando       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    usuario_id   INTEGER,
+    usuario_nome TEXT,
+    role         TEXT,
+    metodo       TEXT,
+    rota         TEXT,
+    status       INTEGER,
+    corpo        JSONB,
+    ip           TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_registro_acao_quando ON registro_acao (quando DESC);"""
+_REG_PRONTO = False
+_REG_FORA = ('/api/login', '/api/me/tema')   # login já tem registro próprio; tema é preferência visual
+_REG_SENSIVEL = re.compile(r'senha|password|token|secret|api_?key|hash', re.I)
+
+
+def _corpo_seguro(v, nivel=0):
+    if nivel > 6:
+        return '…'
+    if isinstance(v, dict):
+        return {k: ('***' if _REG_SENSIVEL.search(str(k)) else _corpo_seguro(x, nivel + 1)) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_corpo_seguro(x, nivel + 1) for x in v[:60]] + (['…'] if len(v) > 60 else [])
+    if isinstance(v, str):
+        return v[:500]
+    return v
+
+
+@app.after_request
+def _registrar_acao(resp):
+    global _REG_PRONTO
+    try:
+        if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and request.path.startswith('/api/') \
+                and not request.path.startswith(_REG_FORA):
+            corpo = request.get_json(silent=True)
+            if corpo is None and request.form:
+                corpo = dict(request.form)
+            corpo = _corpo_seguro(corpo) if corpo is not None else None
+            txt = json.dumps(corpo, default=str, ensure_ascii=False) if corpo is not None else None
+            if txt and len(txt) > 8000:
+                corpo = {'_resumo': txt[:8000]}
+            conn = get_db()
+            try:
+                with conn, conn.cursor() as cur:
+                    if not _REG_PRONTO:
+                        cur.execute(_REG_DDL)
+                        _REG_PRONTO = True
+                    cur.execute("INSERT INTO registro_acao (usuario_id, usuario_nome, role, metodo, rota, status, corpo, ip) "
+                                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                                (session.get('user_id'), session.get('nome'), session.get('role'), request.method,
+                                 request.path, resp.status_code, Json(corpo) if corpo is not None else None,
+                                 _ip_do_request()))
+            finally:
+                conn.close()
+    except Exception as e:  # noqa: BLE001 — registro nunca derruba a resposta
+        print(f"[registro] {request.path}: {e}")
+    return resp
 
 
 @app.after_request
@@ -1646,7 +1815,34 @@ def me():
         # ⚙ Parâmetros do Compras: quem vê o botão "Salvar como padrão da empresa".
         # O front esconder o botão é conveniência; quem barra de verdade é o 403 do POST.
         'pode_parametrizar': bool(session.get('pode_parametrizar')),
+        # Base sem custo (planilha/ERP sem custo confiável): o cabeçalho esconde lucro e margem.
+        'sem_custo': os.getenv('SEM_CUSTO', '1') == '1',
+        # Fabricante: o "fornecedor" do produto vendido é a própria divisão (filtro repetido).
+        'sem_fornecedor': os.getenv('SEM_FORNECEDOR', '1') == '1',
+        # Um supervisor só: filtro e coluna de time não dizem nada — o cabeçalho esconde.
+        'um_supervisor': _um_supervisor(),
+        # Filtro Sollis × Active: só aparece com mais de uma empresa na base.
+        'empresas': [{'codigo': k, 'nome': n} for k, n in sorted(_empresas_validas().items())],
+        'empresa': _empresa_req(),
     })
+
+
+_UM_SUP = {'em': 0.0, 'v': False}
+
+
+def _um_supervisor():
+    """True quando os vendedores estão todos num time só (cache de 10 min; erro = mostra o filtro)."""
+    if time.time() - _UM_SUP['em'] < 600:
+        return _UM_SUP['v']
+    try:
+        with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+            cur.execute("SELECT COUNT(DISTINCT codsupervisor) FROM pcusuari WHERE codsupervisor IS NOT NULL")
+            _UM_SUP['v'] = (cur.fetchone()[0] or 0) <= 1
+    except Exception as e:  # noqa: BLE001
+        print(f"[me] times indisponíveis ({e})")
+        _UM_SUP['v'] = False
+    _UM_SUP['em'] = time.time()
+    return _UM_SUP['v']
 
 
 @app.route('/api/status')
@@ -2430,7 +2626,9 @@ import potencial  # módulo puro: potencial de positivação (dinheiro na mesa, 
 import performance_comercial  # módulo puro: nota 0–10 por vendedor (página /performance)
 import plano_cliente as plano  # módulo puro: plano de ação por cliente (CRM leve, 29/09/2026)
 
-VENDEDORES_TECNICOS = {999, 900, 4, 272}  # excluir das listas de vendedor (técnicos)
+# Códigos que não são vendedor de verdade (transferência, técnico) e saem das listas de vendedor.
+# Era fixo {999, 900, 4, 272} — os códigos da Multpel; noutro cliente esses códigos são vendedores de verdade. Vem do .env.
+VENDEDORES_TECNICOS = {int(x) for x in os.getenv('VENDEDORES_TECNICOS', '').replace(' ', '').split(',') if x.isdigit()}
 
 
 @app.route('/carteira')
@@ -2534,7 +2732,7 @@ def pode_acessar_vendedor(codusur_alvo):
         return True
     if role == 'vendedor':
         try:
-            return int(session.get('codusur') or 0) == int(codusur_alvo)
+            return int(codusur_alvo) in set(_meus_codusur())
         except (TypeError, ValueError):
             return False
     if role == 'supervisor':
@@ -2849,6 +3047,7 @@ def _carregar_carteira_full():
 
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
         snap, datas, meta = provider_sql.carteira_dados()
+        _aplicar_correcoes_meta(meta)   # cadastro corrigido na plataforma vale por cima do ERP
         clientes = rfm.calcular_clientes(snap, datas, meta)
         return _finalizar_carteira(clientes, key)
 
@@ -2958,6 +3157,7 @@ SELECTCOLUMNS(
             'codusur1':  r.get('CODUSUR1'),
             'bloqueio':  r.get('BLOQUEIO'),
         }
+    _aplicar_correcoes_meta(meta_por_cliente)   # cadastro corrigido na plataforma vale por cima do ERP
 
     # Enriquece via módulo puro rfm.py
     clientes = rfm.calcular_clientes(snapshot_rows, datas_por_cliente, meta_por_cliente)
@@ -3017,11 +3217,8 @@ def _carteira_no_escopo():
         return clientes
     codusur = session.get('codusur')
     if codusur is not None:
-        try:
-            cu = int(codusur)
-        except (TypeError, ValueError):
-            return []
-        return [c for c in clientes if c.get('codusur') == cu]
+        meus = set(_meus_codusur())
+        return [c for c in clientes if c.get('codusur') in meus]
     sups = set(_session_supervisores())
     if sups:
         return [c for c in clientes if c.get('codsupervisor') in sups]
@@ -4082,7 +4279,9 @@ def _proximo_elegiveis(clientes, janela, dias_janela, trat=None):
     if janela == 'hoje':
         ja = {c['codcli'] for c in elegiveis}
         elegiveis = elegiveis + [c for c in clientes if c['codcli'] not in ja and pl(c)['destaque']]
-    elegiveis = [c for c in elegiveis if not pl(c)['aguardando']]
+    # pedido do app A faturar = pedido feito (mesma regra do "aguardando faturar" do plano)
+    abertos = _clientes_com_pedido_aberto()
+    elegiveis = [c for c in elegiveis if not pl(c)['aguardando'] and c['codcli'] not in abertos]
     na_janela = elegiveis
     if trat in ('com', 'sem'):
         elegiveis = [c for c in elegiveis if bool(pl(c)['n']) == (trat == 'com')]
@@ -5432,7 +5631,7 @@ def _recup_escopo():
         carteira = [c for c in carteira if c.get('codusur') == vend_f]
     base_cli = {c['codcli'] for c in carteira if c.get('codcli') is not None}
     if role == 'vendedor' and session.get('codusur') is not None:
-        return base_cli, {int(session['codusur'])}, set()
+        return base_cli, set(_meus_codusur()), set()
     if vend_f:
         return base_cli, {vend_f}, set()
     times = set(sup_f) if sup_f else set(_session_supervisores())
@@ -6284,48 +6483,54 @@ def api_vendedor_carteira(codusur):
 @app.route('/api/vendedor/<int:codusur>/alertas')
 @login_required
 def api_vendedor_alertas(codusur):
-    """2 alertas: At Risk (valor) + Top 3 Champions. Zero query DAX nova."""
+    """2 alertas: Em Risco (valor) + 3 maiores Campeões. Nomes iguais aos da Carteira.
+    Base sem custo (SEM_CUSTO=1): o valor é a VENDA (lucro = venda seria um número falso)."""
     if not pode_acessar_vendedor(codusur):
         return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
 
+    sem_custo = os.getenv('SEM_CUSTO', '1') == '1'
+    base = 'venda_12m' if sem_custo else 'lucro_12m'
+    perdido = 'receita_perdida_proj' if sem_custo else 'lucro_perdido_proj'
     carteira = _carregar_carteira_full()
     minha = [c for c in carteira if c['codusur'] == codusur]
     at_risk = [c for c in minha if c['segmento'] == 'at_risk']
     champions = sorted(
         [c for c in minha if c['segmento'] == 'champions'],
-        key=lambda c: c.get('lucro_12m') or 0,
+        key=lambda c: c.get(base) or 0,
         reverse=True
     )[:3]
 
-    # ⚠️ `lucro_perdido_proj` é ACUMULADO (lucro mensal × meses de atraso além do ciclo), não anual.
-    # O texto antigo dizia "/ano" (medido 25/09/2026). O número que orienta a ação é o lucro
-    # MENSAL médio desses clientes (lucro 12m ÷ 12); o acumulado vai junto, rotulado como tal.
-    lucro_perdido_total = round(sum((c.get('lucro_perdido_proj') or 0) for c in at_risk), 2)
-    lucro_mensal_total = round(sum((c.get('lucro_12m') or 0) for c in at_risk) / 12, 2)
+    # ⚠️ o "perdido" é ACUMULADO (valor mensal × meses de atraso além do ciclo), não anual.
+    # O número que orienta a ação é o valor MENSAL médio desses clientes (12m ÷ 12).
+    perdido_total = round(sum((c.get(perdido) or 0) for c in at_risk), 2)
+    mensal_total = round(sum((c.get(base) or 0) for c in at_risk) / 12, 2)
+    rotulo = 'em compras' if sem_custo else 'de lucro médio'
 
     def _br(v):
         return f"{v:,.0f}".replace(',', '.')
 
     alertas = []
     if at_risk:
-        acum = (f" (R$ {_br(lucro_perdido_total)} já deixaram de entrar desde o atraso)"
-                if lucro_perdido_total > 0 else "")
+        acum = (f" (R$ {_br(perdido_total)} já deixaram de entrar desde o atraso)" if perdido_total > 0 else "")
+        n = len(at_risk)
         alertas.append({
             'tipo': 'at_risk',
-            'count': len(at_risk),
-            'lucro_perdido_total': lucro_perdido_total,
-            'lucro_mensal_total': lucro_mensal_total,
-            'msg': f"{len(at_risk)} clientes At Risk valem R$ {_br(lucro_mensal_total)}/mês de lucro médio{acum} — ligue.",
+            'count': n,
+            'lucro_perdido_total': perdido_total,
+            'lucro_mensal_total': mensal_total,
+            'msg': f"{n} {'cliente' if n == 1 else 'clientes'} Em Risco {'vale' if n == 1 else 'valem'} "
+                   f"R$ {_br(mensal_total)}/mês {rotulo}{acum} — ligue.",
         })
     if champions:
         alertas.append({
             'tipo': 'champions_top3',
             'champions': [
                 {'codcli': c['codcli'], 'cliente': c.get('cliente'),
-                 'lucro_12m': c.get('lucro_12m'), 'recencia_dias': c.get('recencia_dias')}
+                 'lucro_12m': c.get(base), 'recencia_dias': c.get('recencia_dias')}
                 for c in champions
             ],
-            'msg': f"Top {len(champions)} Champions da sua carteira — não deixe escapar.",
+            'msg': f"{'Seu maior Campeão' if len(champions) == 1 else f'Seus {len(champions)} maiores Campeões'} "
+                   f"da carteira — não deixe escapar.",
         })
 
     return jsonify({'ok': True, 'alertas': alertas})
@@ -6504,6 +6709,9 @@ def api_categoria_clientes(codepto):
 
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
         rows = provider_sql.categoria_clientes(codepto, limit, _rbac_sql())
+        vmap = _carregar_vendedores_map() or {}
+        for r in rows:   # nome do vendedor no lugar de "RCA <código>"
+            r['VENDEDOR'] = (vmap.get(str(r.get('CODUSUR'))) or {}).get('nome')
         resp = {'ok': True, 'codepto': codepto, 'rows': rows}
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
@@ -9455,6 +9663,52 @@ def api_admin_users_list():
     return jsonify({'ok': True, 'users': users})
 
 
+_USU_CAMPOS = {'nome': 'Nome', 'email': 'E-mail', 'role': 'Perfil', 'codusur': 'Código de vendedor',
+               'codsupervisores': 'Times (supervisor)', 'telefone': 'Telefone', 'ativo': 'Ativo', 'areas': 'Áreas',
+               'pode_parametrizar': 'Pode parametrizar', 'codcomprador': 'Código de comprador',
+               'cron_enabled': 'Relatório automático', 'cron_horario': 'Horário do relatório',
+               'cron_frequencia': 'Frequência do relatório', 'email_cc': 'E-mails em cópia',
+               'segmentos_rfm': 'Segmentos do relatório', 'email_proximo_pedido': 'E-mail próximo pedido',
+               'email_alerta_cobertura': 'E-mail alerta de cobertura', 'area_padrao': 'Área inicial'}
+
+
+def _foto_usuario(user_id):
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT {', '.join(_USU_CAMPOS)} FROM multpel_users WHERE id = %s", (user_id,))
+            r = cur.fetchone()
+            return dict(zip(_USU_CAMPOS, r)) if r else None
+    finally:
+        conn.close()
+
+
+def _registrar_usuario(user_id, antes, depois, extra=None):
+    """Grava no registro de alterações (alteracao_log, entidade 'usuario') o que mudou no usuário."""
+    try:
+        conn = get_db()
+        try:
+            com_mod.garantir_tabelas(conn)
+            quem = {'id': session.get('user_id'), 'nome': session.get('nome')}
+            alvo = (depois or antes or {}).get('email') or f'usuário {user_id}'
+            with conn.cursor() as cur:
+                for campo, rot in _USU_CAMPOS.items():
+                    a, d = (antes or {}).get(campo), (depois or {}).get(campo)
+                    if antes is None and d in (None, '', [], False):
+                        continue
+                    if a != d:
+                        com_mod.registrar(cur, quem, 'usuario', user_id, alvo, rot,
+                                          json.dumps(a, ensure_ascii=False, default=str) if isinstance(a, (list, dict)) else a,
+                                          json.dumps(d, ensure_ascii=False, default=str) if isinstance(d, (list, dict)) else d)
+                for rot, a, d in (extra or []):
+                    com_mod.registrar(cur, quem, 'usuario', user_id, alvo, rot, a, d)
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001
+        print(f"[registro] usuário {user_id}: {e}")
+
+
 @app.route('/api/admin/users', methods=['POST'])
 @admin_required
 def api_admin_users_create():
@@ -9540,6 +9794,7 @@ def api_admin_users_create():
     finally:
         cur.close()
         conn.close()
+    _registrar_usuario(novo_id, None, _foto_usuario(novo_id), [('Usuário criado', None, 'criado')])
 
     return jsonify({'ok': True, 'id': novo_id, 'senha_gerada': senha})
 
@@ -9631,6 +9886,7 @@ def api_admin_users_update(user_id):
         return jsonify({'ok': False, 'error': 'Nada pra atualizar'}), 400
 
     valores.append(user_id)
+    antes = _foto_usuario(user_id)
     conn = get_db()
     cur = conn.cursor()
     try:
@@ -9642,6 +9898,8 @@ def api_admin_users_update(user_id):
     finally:
         cur.close()
         conn.close()
+    _registrar_usuario(user_id, antes, _foto_usuario(user_id),
+                       [('Senha', None, 'redefinida pelo administrador')] if data.get('senha') else None)
     return jsonify({'ok': True})
 
 
@@ -9650,12 +9908,14 @@ def api_admin_users_update(user_id):
 def api_admin_users_delete(user_id):
     if user_id == session.get('user_id'):
         return jsonify({'ok': False, 'error': 'Não pode desativar a si próprio'}), 400
+    antes = _foto_usuario(user_id)
     conn = get_db()
     cur = conn.cursor()
     cur.execute("UPDATE multpel_users SET ativo = false WHERE id = %s", (user_id,))
     conn.commit()
     cur.close()
     conn.close()
+    _registrar_usuario(user_id, antes, _foto_usuario(user_id))
     return jsonify({'ok': True})
 
 
@@ -9676,6 +9936,7 @@ def api_admin_desbloquear(user_id):
     conn.close()
     if not linha:
         return jsonify({'ok': False, 'error': 'Usuário não encontrado'}), 404
+    _registrar_usuario(user_id, {'email': linha[0]}, {'email': linha[0]}, [('Conta', 'bloqueada', 'desbloqueada')])
     # Zera também o contador por IP de quem está pedindo, senão o admin destrava a conta e o
     # usuário continua barrado pela outra camada.
     try:
@@ -10007,6 +10268,8 @@ def _evolucao_dados(limiar):
         # gravou os excluídos junto, e o mês sem foto usa a carteira de hoje, que já não os tem.
         fim = evol.fim_do_mes(am)
         dono = _sem_excluidos_ate({c: u for c, u in rows}, fim) if rows else _dono_em(fim, dono_atual)
+        if _empresa_req():   # foto do mês não tem empresa: fica só quem é cliente da empresa filtrada
+            dono = {c: u for c, u in dono.items() if c in dono_atual}
         dono_fonte[str(am)] = 'foto' if rows else 'atual'
         rows = _evol_foto("SELECT codusur, codsupervisor FROM vendedor_foto WHERE anomes=%s", am)
         tm = {u: t for u, t in rows} if rows else time_atual
@@ -10107,8 +10370,8 @@ def api_evolucao_carteira():
     role = session.get('role')
     times, rcas = d['times'], d['rcas']
     if role == 'vendedor':
-        cu = session.get('codusur')
-        times, rcas = [], [r for r in rcas if cu is not None and r['codusur'] == int(cu)]
+        meus = set(_meus_codusur())
+        times, rcas = [], [r for r in rcas if r['codusur'] in meus]
     elif role not in ('admin', 'viewer'):
         meus = set(_session_supervisores())
         times = [t for t in times if t['codsupervisor'] in meus]
@@ -10128,8 +10391,8 @@ def api_evolucao_carteira():
             rcas = [r for r in rcas if r['codsupervisor'] == s] if s in ok else []
         except (TypeError, ValueError):
             rcas = []
-    elif role != 'vendedor':
-        rcas = []                              # a lista de vendedores sai só no drill do time
+    elif role != 'vendedor' and len(times) != 1:
+        rcas = []                              # a lista de vendedores sai só no drill do time (time único: já sai)
     meses = d['meses']
     fonte = times if times or role != 'vendedor' else rcas
     empresa = [evol.somar([x['serie'][i] for x in fonte], am) for i, am in enumerate(meses)]
@@ -10165,6 +10428,1446 @@ def _start_scheduler():
         print(f"[CRON] Scheduler iniciado ({status})")
     except Exception as e:
         print(f"[CRON] Falhou ao iniciar scheduler: {e}")
+
+
+# ══════════════════════════ App do vendedor (/vendas, /api/vendas/*) ══════════════════════════
+# PWA instalável que o vendedor usa no celular para tirar o pedido. As telas "Hoje", "Clientes" e a
+# ficha reaproveitam as rotas do Comercial (proximo-pedido, carteira, plano); aqui ficam o catálogo,
+# as sugestões por cliente e o pedido. O preço é SEMPRE recalculado no servidor (pedido.calcular).
+import pedido as ped_mod
+import comercial_admin as com_mod
+
+APP_VENDAS_NOME = os.getenv('APP_VENDAS_NOME', 'JOGA Vendas')
+APP_VENDAS_COR = os.getenv('APP_VENDAS_COR', '#3F5A99')
+PRAZOS_PADRAO = ['30', '30/60', '30/60/90', 'À vista']
+
+
+def _db_app():
+    c = get_db()
+    ped_mod.garantir_tabelas(c)
+    if not com_mod._PRONTO:   # 1ª vez: semeia as condições com os prazos que já estavam configurados
+        try:
+            antigos = json.loads(_config_get('vendas_prazos', None) or 'null') or PRAZOS_PADRAO
+        except (TypeError, ValueError):
+            antigos = PRAZOS_PADRAO
+        try:
+            dav = float(_config_get('vendas_desconto_avista_pct', '5') or 5)
+        except (TypeError, ValueError):
+            dav = 5.0
+        com_mod.garantir_tabelas(c, antigos, dav)
+    return c
+
+
+def _vendas_config():
+    # Condições comerciais e parâmetros do cadastro do admin (comercial_admin.py)
+    c = _db_app()
+    try:
+        condicoes = com_mod.listar_condicoes(c, so_ativas=True)
+        params = {k: v['valor'] for k, v in com_mod.parametros(c).items()}
+    finally:
+        c.close()
+    prazos = [x['nome'] for x in condicoes] or PRAZOS_PADRAO
+    desc = next((x['desconto_pct'] for x in condicoes if 'vista' in x['nome'].lower()), 0.0)
+    empresas = [{'codigo': 1, 'nome': 'Empresa'}]
+    try:
+        with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+            cur.execute("SELECT to_regclass('empresa')")
+            if cur.fetchone()[0]:
+                cur.execute("SELECT codfilial, nome FROM empresa ORDER BY codfilial")
+                empresas = [{'codigo': int(c), 'nome': n} for c, n in cur.fetchall()] or empresas
+    except Exception as e:  # noqa: BLE001
+        print(f"[vendas] empresas indisponíveis ({e})")
+    def num(k):
+        try:
+            return float(params.get(k) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    return {'nome': APP_VENDAS_NOME, 'cor': APP_VENDAS_COR, 'prazos': prazos,
+            'condicoes': [{'nome': x['nome'], 'desconto_pct': x['desconto_pct'], 'descricao': x['descricao']} for x in condicoes],
+            'desconto_avista_pct': desc, 'empresas': empresas,
+            'atacado': {'qtd_min': num('atacado_qtd_min'), 'unidade': params.get('atacado_unidade') or '',
+                        'desconto_pct': num('atacado_desconto_pct')},
+            'desconto_max_pct': num('desconto_max_pct'), 'pedido_minimo': num('pedido_minimo')}
+
+
+def _eh_vendedor():
+    return session.get('role') == 'vendedor' and session.get('codusur') is not None
+
+
+@app.route('/vendas')
+@app.route('/vendas/')
+def vendas_app():
+    resp = send_from_directory('vendas', 'app.html')
+    resp.headers['Cache-Control'] = 'no-cache'
+    return resp
+
+
+@app.route('/vendas/sw.js')
+def vendas_sw():
+    resp = send_from_directory('vendas', 'sw.js', mimetype='application/javascript')
+    resp.headers['Cache-Control'] = 'no-cache'
+    resp.headers['Service-Worker-Allowed'] = '/vendas/'
+    return resp
+
+
+@app.route('/vendas/manifest.webmanifest')
+def vendas_manifest():
+    return jsonify({
+        'name': APP_VENDAS_NOME, 'short_name': APP_VENDAS_NOME, 'start_url': '/vendas/',
+        'scope': '/vendas/', 'display': 'standalone', 'background_color': '#0a0e17',
+        'theme_color': '#0a0e17', 'lang': 'pt-BR',
+        'icons': [{'src': '/vendas/icone-192.png', 'sizes': '192x192', 'type': 'image/png'},
+                  {'src': '/vendas/icone-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'any maskable'}],
+    })
+
+
+@app.route('/vendas/<arquivo>.png')
+def vendas_icone(arquivo):
+    if arquivo not in ('icone-192', 'icone-512'):
+        return Response('Não encontrado', status=404)
+    return send_from_directory('vendas', f'{arquivo}.png')
+
+
+@app.route('/api/vendas/config')
+@login_required
+def api_vendas_config():
+    cu = session.get('codusur')
+    vend = ((_carregar_vendedores_map() or {}).get(str(cu)) or {}).get('nome') if cu is not None else None
+    return jsonify({'ok': True, **_vendas_config(), 'usuario': {
+        'nome': session.get('nome'), 'role': session.get('role'), 'codusur': cu, 'vendedor': vend}})
+
+
+@app.route('/api/vendas/resumo')
+@login_required
+def api_vendas_resumo():
+    """Venda do mês (base de vendas) e pedidos do vendedor no mês."""
+    codusur = int(session['codusur']) if _eh_vendedor() else None
+    hoje = provider_sql.hoje_analitico()
+    ini = hoje.replace(day=1)
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT coalesce(sum(vlvenda), 0), count(DISTINCT codcli) FROM faturamento_vendas "
+                    "WHERE codoper = 'S' AND dtsaida BETWEEN %s AND %s" + (" AND codusur = %s" if codusur else ""),
+                    (ini, hoje, codusur) if codusur else (ini, hoje))
+        venda, clientes = cur.fetchone()
+    c = _db_app()
+    try:
+        with c.cursor() as cur:
+            cur.execute("SELECT count(*), coalesce(sum(total), 0) FROM pedido WHERE criado_em >= date_trunc('month', now())"
+                        + (" AND codusur = %s" if codusur else ""), (codusur,) if codusur else ())
+            n, tot = cur.fetchone()
+            # em aberto = TODOS os A faturar (pedido do mês passado que não faturou continua pendente)
+            cur.execute("SELECT count(*) FROM pedido WHERE status IN ('a_faturar', 'em_faturamento')"
+                        + (" AND codusur = %s" if codusur else ""), (codusur,) if codusur else ())
+            abertos = cur.fetchone()[0]
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'mes': ini.strftime('%m/%Y'), 'venda_mes': float(venda), 'clientes_mes': clientes,
+                    'pedidos_mes': n, 'pedidos_total_mes': float(tot), 'pedidos_abertos': abertos})
+
+
+@app.route('/api/vendas/catalogo')
+@login_required
+def api_vendas_catalogo():
+    key = 'vendas:catalogo:v1'
+    cached = _cache_get(key)
+    if cached:
+        return jsonify({'ok': True, 'produtos': cached})
+    c = _db_app()
+    try:
+        tabela = ped_mod.tabela_precos(c)
+    finally:
+        c.close()
+    with provider_sql.analytics_conn() as ac:
+        prods = ped_mod.catalogo(ac, tabela)
+    _cache_set(key, prods, 'dax_lista')
+    return jsonify({'ok': True, 'produtos': prods})
+
+
+@app.route('/api/vendas/cliente/<int:codcli>')
+@login_required
+def api_vendas_cliente(codcli):
+    cart = {c.get('codcli'): c for c in _carteira_no_escopo()}
+    if codcli not in cart:
+        return jsonify({'ok': False, 'error': 'Cliente fora da sua carteira'}), 403
+    c = _db_app()
+    try:
+        peds = ped_mod.listar(c, codcli=codcli, limite=10)
+        no_app = _pedidos_app_por_produto(c, codcli)
+    finally:
+        c.close()
+    c = _db_app()
+    try:
+        with provider_sql.analytics_conn() as ac:
+            sug = ped_mod.sugestoes(ac, codcli, pedidos_app=no_app)
+            cad = cad_mod.obter(ac, c, codcli)    # ERP + correções feitas na plataforma
+    finally:
+        c.close()
+    cli = dict(cart[codcli])
+    cont = cad_mod.contato(cad)               # números limpos; fixo não vira WhatsApp
+    cli['telefone'], cli['whatsapp'], cli['whatsapp_de'] = cont['ligar'], cont['whatsapp'], cont['whatsapp_de']
+    if not any(cad.get(k) for k in cad_mod.CAMPOS):
+        cad = None
+    return jsonify({'ok': True, 'cliente': cli, 'cadastro': cad, 'produtos': sug, 'pedidos': peds})
+
+
+def _cnpj_valido(d):
+    if len(d) != 14 or len(set(d)) == 1:
+        return False
+    def dv(base, pesos):
+        s = sum(int(x) * p for x, p in zip(base, pesos)) % 11
+        return '0' if s < 2 else str(11 - s)
+    p1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    return dv(d[:12], p1) == d[12] and dv(d[:13], [6] + p1) == d[13]
+
+
+def _consulta_cnpj_publica(cnpj):
+    """Dados públicos da Receita (BrasilAPI; ReceitaWS de reserva). Só CNPJ — CPF nunca sai daqui."""
+    def fone(v):
+        v = ''.join(ch for ch in str(v or '') if ch.isdigit())
+        return v or None
+    try:
+        r = requests.get(f'https://brasilapi.com.br/api/cnpj/v1/{cnpj}', timeout=8)
+        if r.status_code == 200:
+            d = r.json()
+            return {'razao_social': d.get('razao_social'), 'fantasia': d.get('nome_fantasia') or None,
+                    'situacao': d.get('descricao_situacao_cadastral'),
+                    'endereco': ', '.join(x for x in (d.get('logradouro'), d.get('numero'), d.get('complemento')) if x),
+                    'bairro': d.get('bairro'), 'cidade': d.get('municipio'), 'uf': d.get('uf'), 'cep': d.get('cep'),
+                    'telefone': fone(d.get('ddd_telefone_1')), 'email': (d.get('email') or '').lower() or None,
+                    'atividade': d.get('cnae_fiscal_descricao'), 'fonte': 'Receita Federal (BrasilAPI)'}
+        if r.status_code == 404:
+            return {'nao_encontrado': True}
+    except (requests.RequestException, ValueError) as e:
+        print(f"[cnpj] brasilapi: {e}")
+    try:
+        r = requests.get(f'https://receitaws.com.br/v1/cnpj/{cnpj}', timeout=8)
+        d = r.json() if r.status_code == 200 else {}
+        if d.get('status') == 'OK':
+            return {'razao_social': d.get('nome'), 'fantasia': d.get('fantasia') or None, 'situacao': d.get('situacao'),
+                    'endereco': ', '.join(x for x in (d.get('logradouro'), d.get('numero'), d.get('complemento')) if x),
+                    'bairro': d.get('bairro'), 'cidade': d.get('municipio'), 'uf': d.get('uf'),
+                    'cep': ''.join(ch for ch in (d.get('cep') or '') if ch.isdigit()),
+                    'telefone': fone((d.get('telefone') or '').split('/')[0]), 'email': (d.get('email') or '').lower() or None,
+                    'atividade': ((d.get('atividade_principal') or [{}])[0]).get('text'), 'fonte': 'Receita Federal (ReceitaWS)'}
+        if d.get('status') == 'ERROR':
+            return {'nao_encontrado': True}
+    except (requests.RequestException, ValueError) as e:
+        print(f"[cnpj] receitaws: {e}")
+    return None
+
+
+@app.route('/api/vendas/cnpj/<cnpj>')
+@login_required
+def api_vendas_cnpj(cnpj):
+    """Preenche o cadastro do cliente novo pelo CNPJ e avisa se ele JÁ é cliente (evita duplicar)."""
+    d = ''.join(ch for ch in cnpj if ch.isdigit())
+    if not _cnpj_valido(d):
+        return jsonify({'ok': False, 'error': 'CNPJ inválido (confira os números)'}), 400
+    ja = None
+    try:
+        with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+            cur.execute("SELECT to_regclass('athenas_cliente')")
+            if cur.fetchone()[0]:
+                cur.execute("SELECT a.codcli, coalesce(p.cliente, a.nome) FROM athenas_cliente a "
+                            "LEFT JOIN pcclient p ON p.codcli = a.codcli WHERE a.cnpj = %s ORDER BY a.codcli NULLS LAST LIMIT 1", (d,))
+                r = cur.fetchone()
+                if r:
+                    ja = {'codcli': r[0], 'cliente': r[1],
+                          'na_carteira': r[0] in {c.get('codcli') for c in _carteira_no_escopo()} if r[0] else False}
+    except Exception as e:  # noqa: BLE001
+        print(f"[cnpj] já cliente: {e}")
+    c = _db_app()
+    try:
+        pre = sinc_mod.pre_cadastro_aberto(c, d)
+    finally:
+        c.close()
+    key = f'vendas:cnpj:{d}'
+    dados = _cache_get(key)
+    if not dados:
+        dados = _consulta_cnpj_publica(d)
+        if dados and not dados.get('nao_encontrado'):
+            _cache_set(key, dados, 'metadata')
+    if dados and dados.get('nao_encontrado'):
+        return jsonify({'ok': False, 'error': 'CNPJ não encontrado na Receita', 'ja_cliente': ja, 'pre_cadastro': pre}), 404
+    return jsonify({'ok': True, 'cnpj': d, 'dados': dados, 'ja_cliente': ja, 'pre_cadastro': pre,
+                    'aviso': None if dados else 'Consulta à Receita indisponível agora: preencha à mão.'})
+
+
+# ══════════════════════════ Preços e condições comerciais (/admin/comercial) ══════════════════════════
+# Só administrador. Toda alteração vai para alteracao_log (comercial_admin.py). O pedido e o app leem
+# daqui: preço de referência (preco_tabela), condições (prazo + desconto) e parâmetros (atacado, limite
+# de desconto, pedido mínimo).
+
+def _invalidar_catalogo():
+    try:
+        _R.delete(_cache_ns('vendas:catalogo:v1'))
+    except redis.RedisError as e:
+        print(f"[comercial] cache do catálogo: {e}")
+
+
+@app.route('/admin/comercial')
+@admin_required
+def admin_comercial_page():
+    return send_from_directory('.', 'comercial.html')
+
+
+@app.route('/api/admin/precos', methods=['GET'])
+@admin_required
+def api_admin_precos():
+    with provider_sql.analytics_conn() as ac:
+        cat = {p['codprod']: p for p in ped_mod.catalogo(ac, {})}
+    c = _db_app()
+    try:
+        rows = com_mod.listar_precos(c, cat)
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'produtos': rows, 'campos': com_mod.CAMPOS_PRECO})
+
+
+@app.route('/api/admin/precos/<int:codprod>', methods=['POST'])
+@admin_required
+def api_admin_preco_salvar(codprod):
+    body = request.get_json() or {}
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT descricao FROM pcprodut WHERE codprod = %s", (codprod,))
+        r = cur.fetchone()
+    c = _db_app()
+    try:
+        mudou = com_mod.salvar_preco(c, codprod, body.get('campos') or {}, _usuario_evento(), body.get('motivo'),
+                                     descricao_padrao=r[0] if r else None)
+        hist = com_mod.historico(c, 'preco', codprod, 50)
+    except ValueError as e:
+        c.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    finally:
+        c.close()
+    if mudou:
+        _invalidar_catalogo()
+    return jsonify({'ok': True, 'mudou': mudou, 'historico': hist})
+
+
+@app.route('/api/admin/condicoes', methods=['GET', 'POST'])
+@admin_required
+def api_admin_condicoes():
+    c = _db_app()
+    try:
+        if request.method == 'POST':
+            body = request.get_json() or {}
+            try:
+                cid, mudou = com_mod.salvar_condicao(c, body.get('id'), body.get('campos') or {}, _usuario_evento(),
+                                                     body.get('motivo'))
+            except (ValueError, LookupError) as e:
+                c.rollback()
+                return jsonify({'ok': False, 'error': str(e)}), 400
+        rows = com_mod.listar_condicoes(c)
+        params = com_mod.parametros(c)
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'condicoes': rows, 'parametros': params})
+
+
+@app.route('/api/admin/parametros-comerciais', methods=['POST'])
+@admin_required
+def api_admin_parametros():
+    body = request.get_json() or {}
+    c = _db_app()
+    try:
+        mudou = com_mod.salvar_parametros(c, body.get('parametros') or {}, _usuario_evento(), body.get('motivo'))
+        params = com_mod.parametros(c)
+    except ValueError as e:
+        c.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'mudou': mudou, 'parametros': params})
+
+
+@app.route('/registro')
+@admin_required
+def registro_page():
+    return send_from_directory('.', 'registro.html')
+
+
+_EVENTOS_PEDIDO = {'enviado': 'Enviado para o faturamento', 'faturado': 'Faturado', 'faturado_parcial': 'Faturado parcial',
+                   'parcial': 'Faturado parcial', 'complemento': 'Restante faturado', 'cancelado': 'Cancelado pelo faturamento',
+                   'cancelado_vendedor': 'Cancelado pelo vendedor', 'nf': 'Nota registrada',
+                   'em_faturamento': 'Faturamento começou a emitir a nota', 'devolvido_fila': 'Voltou para a fila',
+                   'faturamento_cancelado': 'Nota cancelada (voltou para a fila)', 'reativado': 'Pedido reativado',
+                   'editado': 'Pedido alterado', 'alteracao_solicitada': 'Vendedor pediu alteração',
+                   'alteracao_resolvida': 'Alteração resolvida pelo faturamento', 'cliente_vinculado': 'Cliente ligado ao ERP',
+                   'reaberto': 'Pedido reaberto'}
+_DET_ROT = {'total': 'total', 'nf': 'NF', 'motivo': 'motivo', 'itens': 'itens', 'codcli': 'cliente', 'texto': 'pedido'}
+
+
+def _detalhe_legivel(det):
+    """Detalhe do evento de pedido (JSON) em texto: total em reais, NF, motivo separado."""
+    try:
+        d = json.loads(det) if isinstance(det, str) else det
+    except (TypeError, ValueError):
+        return det, None
+    if not isinstance(d, dict):
+        return (str(d) if d is not None else None), None
+    motivo = d.pop('motivo', None)
+    partes = []
+    for k, v in d.items():
+        if v in (None, '', [], {}):
+            continue
+        if k == 'total':
+            try:
+                v = ('R$ ' + f"{float(v):,.2f}").replace(',', 'X').replace('.', ',').replace('X', '.')
+            except (TypeError, ValueError):
+                pass
+        partes.append(f"{_DET_ROT.get(k, k)} {v}" if not isinstance(v, (dict, list)) else f"{_DET_ROT.get(k, k)}: {json.dumps(v, ensure_ascii=False)}")
+    return (' · '.join(partes) or None), motivo
+
+
+_AREAS_REG = {'precos': 'Preços', 'condicoes': 'Condições', 'regras': 'Regras comerciais', 'usuarios': 'Usuários',
+              'cadastro': 'Cadastro de cliente', 'vendedor': 'Vendedor do cliente', 'pedidos': 'Pedidos',
+              'contatos': 'Contatos e retornos', 'acessos': 'Acessos', 'acoes': 'Ações no sistema'}
+
+
+@app.route('/api/admin/registro')
+@admin_required
+def api_admin_registro():
+    """Tudo o que foi mexido, de todas as áreas, numa lista só: quem, quando, onde, o quê, antes → depois.
+    ?area= (chave de _AREAS_REG; vazio = todas as alterações, sem "acessos" e "ações") · ?q= · ?de= · ?ate="""
+    from datetime import date as _date
+    area = request.args.get('area') or ''
+    q = (request.args.get('q') or '').strip()
+    try:
+        ate = _date.fromisoformat(request.args.get('ate')) if request.args.get('ate') else datetime.now().date()
+        de = _date.fromisoformat(request.args.get('de')) if request.args.get('de') else ate - timedelta(days=30)
+    except ValueError:
+        return jsonify({'ok': False, 'error': 'Data inválida'}), 400
+    lim = min(int(request.args.get('limit', 500) or 500), 3000)
+    like = f'%{q}%'
+    fontes = {
+        'alteracao': ("""SELECT quando, usuario_nome, CASE entidade WHEN 'preco' THEN 'precos' WHEN 'condicao' THEN 'condicoes'
+                           WHEN 'parametro' THEN 'regras' WHEN 'usuario' THEN 'usuarios' ELSE entidade END,
+                         coalesce(descricao, chave), campo, antes, depois, motivo, NULL::int
+                         FROM alteracao_log WHERE quando::date BETWEEN %s AND %s""",
+                      "coalesce(usuario_nome,'')||' '||coalesce(descricao,'')||' '||coalesce(chave,'')||' '||coalesce(campo,'')"),
+        'cadastro': ("""SELECT quando, usuario_nome, 'cadastro', NULL, campo, antes, depois, NULL, codcli
+                        FROM cliente_cadastro_hist WHERE quando::date BETWEEN %s AND %s""",
+                     "coalesce(usuario_nome,'')||' '||coalesce(campo,'')||' '||codcli::text"),
+        'vendedor': ("""SELECT em, usuario_nome, 'vendedor', NULL, 'Vendedor', antes_nome, depois_nome, motivo, codcli
+                        FROM cliente_vendedor_hist WHERE em::date BETWEEN %s AND %s""",
+                     "coalesce(usuario_nome,'')||' '||coalesce(antes_nome,'')||' '||coalesce(depois_nome,'')||' '||codcli::text"),
+        'pedidos': ("""SELECT e.quando, e.usuario_nome, 'pedidos', 'Pedido nº ' || p.id || ' · ' || coalesce(p.cliente_nome, ''),
+                       e.evento, NULL, e.detalhe::text, NULL, NULL
+                       FROM pedido_evento e JOIN pedido p ON p.id = e.pedido_id WHERE e.quando::date BETWEEN %s AND %s""",
+                    "coalesce(e.usuario_nome,'')||' '||coalesce(p.cliente_nome,'')||' '||p.id::text||' '||e.evento"),
+        'contatos': ("""SELECT criado_em, autor_nome, 'contatos', NULL, 'Registro de contato (' || coalesce(status, '') || ')',
+                        NULL, descricao, NULL, codcli FROM cliente_plano WHERE criado_em::date BETWEEN %s AND %s
+                        UNION ALL
+                        SELECT p.excluido_em, u.nome, 'contatos', NULL, 'Registro de contato excluído', p.descricao, NULL, NULL, p.codcli
+                        FROM cliente_plano p LEFT JOIN multpel_users u ON u.id = p.excluido_por
+                        WHERE p.excluido_em IS NOT NULL AND p.excluido_em::date BETWEEN %s AND %s""", None),
+        'acessos': ("""SELECT l.acessado_em, coalesce(u.nome, l.parametros::text), 'acessos', NULL,
+                       CASE l.rota WHEN 'login:sucesso' THEN 'Entrou' WHEN 'login:senha_incorreta' THEN 'Senha errada'
+                         WHEN 'login:email_inexistente' THEN 'E-mail não cadastrado' ELSE replace(l.rota, 'login:', 'Login: ') END,
+                       NULL, l.ip, NULL, NULL
+                       FROM multpel_log l LEFT JOIN multpel_users u ON u.id = l.usuario_id
+                       WHERE l.rota LIKE 'login:%%' AND l.acessado_em::date BETWEEN %s AND %s""",
+                    "coalesce(u.nome,'')||' '||coalesce(l.parametros::text,'')||' '||coalesce(l.ip,'')"),
+        'acoes': ("""SELECT quando, usuario_nome, 'acoes', rota, metodo, NULL,
+                     CASE WHEN status >= 400 THEN 'recusado (' || status || ')' ELSE 'ok' END
+                       || coalesce(' · ' || left(corpo::text, 400), ''), NULL, NULL
+                     FROM registro_acao WHERE quando::date BETWEEN %s AND %s""",
+                  "coalesce(usuario_nome,'')||' '||rota||' '||coalesce(corpo::text,'')"),
+    }
+    quais = {'acessos': ['acessos'], 'acoes': ['acoes'], 'cadastro': ['cadastro'], 'vendedor': ['vendedor'],
+             'pedidos': ['pedidos'], 'contatos': ['contatos']}.get(area) or \
+        (['alteracao'] if area in ('precos', 'condicoes', 'regras', 'usuarios') else
+         ['alteracao', 'cadastro', 'vendedor', 'pedidos', 'contatos'])
+    linhas = []
+    c = _db_app()
+    try:
+        com_mod.garantir_tabelas(c)
+        dono_mod.garantir_tabelas(c)
+        with c.cursor() as cur:
+            for f in quais:
+                sql, texto = fontes[f]
+                cur.execute("SELECT to_regclass(%s)", ({'alteracao': 'alteracao_log', 'cadastro': 'cliente_cadastro_hist',
+                            'vendedor': 'cliente_vendedor_hist', 'pedidos': 'pedido_evento', 'contatos': 'cliente_plano',
+                            'acessos': 'multpel_log', 'acoes': 'registro_acao'}[f],))
+                if not cur.fetchone()[0]:
+                    continue
+                args = [de, ate] * (2 if f == 'contatos' else 1)
+                if q and texto:
+                    sql = f"SELECT * FROM ({sql.replace(' WHERE ', f' WHERE ({texto}) ILIKE %s AND ', 1)}) x"
+                    args = [like] + args
+                cur.execute(f"SELECT * FROM ({sql}) t ORDER BY 1 DESC NULLS LAST LIMIT %s", args + [lim])
+                linhas += cur.fetchall()
+    finally:
+        c.close()
+    if area in ('precos', 'condicoes', 'regras', 'usuarios'):
+        linhas = [r for r in linhas if r[2] == area]
+    # nome do cliente (cadastro, vendedor e contatos guardam só o código)
+    cods = {r[8] for r in linhas if r[8] is not None}
+    nomes = {}
+    if cods:
+        try:
+            with provider_sql._conectar() as ac, ac.cursor() as cur:
+                cur.execute("SELECT codcli, coalesce(fantasia, cliente) FROM public.pcclient WHERE codcli = ANY(%s)", (list(cods),))
+                nomes = dict(cur.fetchall())
+        except Exception as e:  # noqa: BLE001
+            print(f"[registro] nomes de cliente: {e}")
+    out = []
+    for quando, quem, ar, alvo, oque, antes, depois, motivo, codcli in linhas:
+        if codcli is not None:
+            alvo = f"{nomes.get(codcli) or 'cliente'} (cód. {codcli})"
+        if ar == 'cadastro':
+            oque = cad_mod.ROTULOS.get(oque, oque)
+        if ar == 'pedidos':
+            oque = _EVENTOS_PEDIDO.get(oque, oque)
+            depois, mot = _detalhe_legivel(depois)
+            motivo = motivo or mot
+        if q and not any(q.lower() in str(x or '').lower() for x in (quem, alvo, oque, antes, depois, motivo)) \
+                and ar in ('contatos',):
+            continue
+        out.append({'quando': quando.isoformat() if quando else None, 'quem': quem, 'area': _AREAS_REG.get(ar, ar),
+                    'alvo': alvo, 'oque': oque, 'antes': antes, 'depois': depois, 'motivo': motivo})
+    out.sort(key=lambda r: r['quando'] or '', reverse=True)
+    return jsonify({'ok': True, 'de': de.isoformat(), 'ate': ate.isoformat(), 'areas': _AREAS_REG,
+                    'registros': out[:lim], 'total': len(out)})
+
+
+@app.route('/api/admin/alteracoes')
+@admin_required
+def api_admin_alteracoes():
+    c = _db_app()
+    try:
+        rows = com_mod.historico(c, request.args.get('entidade') or None, request.args.get('chave'),
+                                 min(int(request.args.get('limit', 300)), 2000))
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'alteracoes': rows})
+
+
+# ══════════════════════════ Metas por produto (/metas) ══════════════════════════
+# A Sollis manda "Tabela de preços e metas": meta em QUANTIDADE por produto (preco_tabela.meta).
+# Leitura adotada (02/12/2026, a confirmar com a Sollis): meta MENSAL POR VENDEDOR — a meta da
+# empresa no produto é meta × vendedores com carteira (como empresa, 300 L de Dexsol ficaria
+# muito abaixo dos ~1.370 L/mês vendidos). Escopo pela env METAS_ESCOPO=vendedor|empresa.
+# Projeção por dias úteis (calendario.ehdiameta), como o painel de Metas da Multpel (metas.py).
+import metas as metas_mod
+
+
+def _metas_escopo():
+    return 'empresa' if os.getenv('METAS_ESCOPO', 'vendedor') == 'empresa' else 'vendedor'
+
+
+@app.route('/metas')
+@login_required
+def metas_page():
+    return send_from_directory('.', 'metas.html')
+
+
+def _tomador_por_nota():
+    """{(empresa, número da NF): codusur de quem tirou o pedido no app} — pedidos faturados/parciais."""
+    out = {}
+    try:
+        c = _db_app()
+        try:
+            with c.cursor() as cur:
+                cur.execute("SELECT empresa, nf, codusur FROM pedido WHERE status IN ('faturado', 'parcial') "
+                            "AND nf IS NOT NULL AND codusur IS NOT NULL")
+                for emp, nfs, cu in cur.fetchall():
+                    for n in str(nfs).split(','):
+                        n = ''.join(ch for ch in n if ch.isdigit())
+                        if n:
+                            out[(str(emp), str(int(n)))] = int(cu)
+        finally:
+            c.close()
+    except Exception as e:  # noqa: BLE001
+        print(f"[metas] pedidos do app indisponíveis ({e})")
+    return out
+
+
+@app.route('/api/metas/produtos')
+@login_required
+def api_metas_produtos():
+    from collections import defaultdict
+    from datetime import date as _date
+    ref = provider_sql.hoje_analitico()
+    try:
+        anomes = int(request.args.get('anomes') or ref.year * 100 + ref.month)
+        ano, mes = divmod(anomes, 100)
+        ini = _date(ano, mes, 1)
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Mês inválido'}), 400
+    fim = _date(ano + (mes == 12), mes % 12 + 1, 1) - timedelta(days=1)
+    vend_f = request.args.get('codusur')
+    if _eh_vendedor():
+        vend_f = session['codusur']             # vendedor só vê a própria meta
+    vend_f = int(vend_f) if vend_f not in (None, '', 'todos') else None
+
+    c = _db_app()
+    try:
+        with c.cursor() as cur:
+            cur.execute("SELECT codprod, descricao, grupo, meta FROM preco_tabela WHERE ativo AND meta IS NOT NULL AND meta > 0 "
+                        "ORDER BY grupo NULLS LAST, descricao")
+            metas = [{'codprod': a, 'descricao': b, 'grupo': g, 'meta': float(m)} for a, b, g, m in cur.fetchall()]
+    finally:
+        c.close()
+    vmap = _carregar_vendedores_map() or {}
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT count(*) FILTER (WHERE ehdiameta = 'S'), "
+                    "count(*) FILTER (WHERE ehdiameta = 'S' AND data <= %s) FROM calendario WHERE data BETWEEN %s AND %s",
+                    (ref, ini, fim))
+        dias_mes, dias_dec = cur.fetchone()
+        dias_dec = dias_mes if fim < ref else (0 if ini > ref else dias_dec)
+        duplas = _duplas()
+        cur.execute("SELECT DISTINCT codusur1 FROM pcclient WHERE codusur1 IS NOT NULL")
+        vendedores = {v for (v,) in cur.fetchall() if v not in VENDEDORES_TECNICOS and v not in duplas}
+        # dupla não tem meta própria; os membros têm (mesmo que não tenham carteira só deles)
+        vendedores = sorted(vendedores | ({m for ms in duplas.values() for m in ms} - set(VENDEDORES_TECNICOS)))
+        cur.execute("SELECT codprod, codusur, codfilial, numnota, sum(qt) FROM faturamento_vendas "
+                    "WHERE codoper = 'S' AND dtsaida BETWEEN %s AND %s AND codprod = ANY(%s) "
+                    "GROUP BY codprod, codusur, codfilial, numnota", (ini, fim, [m['codprod'] for m in metas]))
+        linhas_meta = cur.fetchall()
+        tomador = _tomador_por_nota() if duplas else {}
+        real = defaultdict(dict)
+        for cp, cu, fil, nn, q in linhas_meta:
+            alvo = cu
+            if cu in duplas:   # carteira compartilhada: conta para quem tirou o pedido (nota do pedido faturado)
+                t = tomador.get((str(fil or '').strip(), str(nn)))
+                alvo = t if t in duplas[cu] else cu
+            real[cp][alvo] = real[cp].get(alvo, 0.0) + float(q or 0)
+        cur.execute("SELECT codprod, embalagem FROM pcprodut WHERE codprod = ANY(%s)", ([m['codprod'] for m in metas],))
+        unidade = dict(cur.fetchall())
+    dias_rest = max(0, dias_mes - dias_dec)
+    escopo = _metas_escopo()
+    n_vend = len(vendedores) if escopo == 'vendedor' else 1
+    rows = []
+    for m in metas:
+        r_prod = real.get(m['codprod'], {})
+        if vend_f is not None:
+            meta_v = m['meta'] if escopo == 'vendedor' else None
+            linha = metas_mod.linha_metrica(meta_v, r_prod.get(vend_f, 0.0), dias_mes, dias_dec, dias_rest)
+        else:
+            linha = metas_mod.linha_metrica(m['meta'] * n_vend, sum(r_prod.values()), dias_mes, dias_dec, dias_rest)
+        por_vend = []
+        if vend_f is None and escopo == 'vendedor':
+            for v in vendedores:
+                lv = metas_mod.linha_metrica(m['meta'], r_prod.get(v, 0.0), dias_mes, dias_dec, dias_rest)
+                por_vend.append({'codusur': v, 'nome': (vmap.get(str(v)) or {}).get('nome') or f'Vendedor {v}', **lv})
+            por_vend.sort(key=lambda x: -(x['pct_realizado'] or 0))
+        rows.append({**m, 'unidade': unidade.get(m['codprod']), **linha, 'meta_por_vendedor': m['meta'],
+                     'bateram': sum(1 for x in por_vend if (x['pct_realizado'] or 0) >= 1),
+                     'vendedores': por_vend})
+    pcts = [r['pct_realizado'] for r in rows if r['pct_realizado'] is not None]
+    pprj = [r['pct_projecao'] for r in rows if r['pct_projecao'] is not None]
+    meses = []
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT DISTINCT to_char(dtsaida, 'YYYYMM')::int FROM faturamento_vendas ORDER BY 1 DESC LIMIT 18")
+        meses = [m for (m,) in cur.fetchall()]
+    return jsonify({
+        'ok': True, 'anomes': anomes, 'meses': meses, 'escopo': escopo, 'codusur': vend_f,
+        'vendedor_nome': (vmap.get(str(vend_f)) or {}).get('nome') if vend_f else None,
+        'vendedores_com_meta': [{'codusur': v, 'nome': (vmap.get(str(v)) or {}).get('nome') or f'Vendedor {v}'} for v in vendedores],
+        'dias': {'mes': dias_mes, 'decorridos': dias_dec, 'restantes': dias_rest},
+        'resumo': {'produtos': len(rows), 'pct_medio': sum(pcts) / len(pcts) if pcts else None,
+                   'pct_proj_medio': sum(pprj) / len(pprj) if pprj else None,
+                   'batidas': sum(1 for p in pcts if p >= 1), 'no_caminho': sum(1 for p in pprj if p >= 1)},
+        'produtos': rows, 'vendas_ate': ref.isoformat(),
+    })
+
+
+# ══════════════════════════ Cadastro de clientes (/cadastros e app) ══════════════════════════
+# Dado do ERP + correções feitas aqui (cadastro.py). Escopo = a carteira de quem pede (RBAC).
+# Editam: admin e supervisor (qualquer cliente do escopo) e o vendedor (os da carteira dele).
+import cadastro as cad_mod
+import carteira_dono as dono_mod
+import sincronia_clientes as sinc_mod
+
+
+def _pode_editar_cadastro():
+    return session.get('role') in ('admin', 'supervisor', 'vendedor')
+
+
+def _invalidar_carteira():
+    """Some o cache da carteira (telefone/cidade/UF corrigidos aparecem na hora)."""
+    try:
+        for padrao in _cache_ns_todas('multpel:carteira:*'):
+            for k in _R.scan_iter(padrao):
+                _R.delete(k)
+    except redis.RedisError as e:
+        print(f"[cadastro] invalidar cache: {e}")
+
+
+def _aplicar_correcoes_meta(meta_por_cliente):
+    """Correções de cadastro por cima do meta da carteira (telefone, cidade, UF, fantasia)."""
+    try:
+        c = _db_app()
+        try:
+            cad_mod.garantir_tabelas(c)
+            corr = cad_mod._correcoes(c)
+        finally:
+            c.close()
+    except Exception as e:  # noqa: BLE001
+        print(f"[cadastro] correções no meta: {e}")
+        return
+    for cc, x in corr.items():
+        m, d = meta_por_cliente.get(cc), x['dados']
+        if not m:
+            continue
+        if 'celular' in d or 'telefone' in d:
+            m['telefone'] = d.get('celular') or d.get('telefone') or m.get('telefone')
+        for campo, chave in (('cidade', 'cidade'), ('uf', 'uf'), ('fantasia', 'fantasia')):
+            if campo in d:
+                m[chave] = d[campo]
+
+
+@app.route('/cadastros')
+@login_required
+def cadastros_page():
+    if session.get('role') == 'vendedor':
+        return redirect('/vendas/')
+    return send_from_directory('.', 'cadastros.html')
+
+
+@app.route('/api/cadastro/clientes')
+@login_required
+def api_cadastro_clientes():
+    """Lista do escopo com o cadastro final. ?q= busca em nome, razão, fantasia, CNPJ, cidade e telefone;
+    ?filtro=sem_telefone|sem_email|corrigidos."""
+    cart = {c.get('codcli'): c for c in _carteira_no_escopo() if c.get('codcli') is not None}
+    c = _db_app()
+    try:
+        with provider_sql.analytics_conn() as ac:
+            cads = cad_mod.obter_varios(ac, c, list(cart))
+    finally:
+        c.close()
+    q = (request.args.get('q') or '').strip().lower()
+    qd = ''.join(ch for ch in q if ch.isdigit())
+    filtro = request.args.get('filtro') or ''
+    vend = {str(k): (v or {}).get('nome') for k, v in (_carregar_vendedores_map() or {}).items()}
+    rows, resumo = [], {'total': 0, 'sem_telefone': 0, 'sem_email': 0, 'sem_cnpj': 0, 'corrigidos': 0}
+    for cc, k in cads.items():
+        cl = cart[cc]
+        sem_fone, sem_email = not (k['telefone'] or k['celular']), not k['email']
+        resumo['total'] += 1
+        resumo['sem_telefone'] += sem_fone
+        resumo['sem_email'] += sem_email
+        resumo['sem_cnpj'] += not k['cnpj']
+        resumo['corrigidos'] += bool(k['corrigidos'])
+        if filtro == 'sem_telefone' and not sem_fone or filtro == 'sem_email' and not sem_email \
+                or filtro == 'corrigidos' and not k['corrigidos'] or filtro == 'sem_cnpj' and k['cnpj']:
+            continue
+        if q:
+            texto = ' '.join(str(x or '') for x in (cl.get('cliente'), k['razao_social'], k['fantasia'], k['cidade'],
+                                                     k['contato'], k['email'])).lower()
+            digitos = ''.join(str(x or '') for x in (k['cnpj'], k['telefone'], k['celular']))
+            if q not in texto and not (len(qd) >= 3 and qd in digitos):
+                continue
+        rows.append({'codcli': cc, 'cliente': cl.get('cliente'), 'vendedor': vend.get(str(cl.get('codusur'))),
+                     'codusur': cl.get('codusur'), 'razao_social': k['razao_social'], 'cnpj': k['cnpj'],
+                     'telefone': k['celular'] or k['telefone'], 'email': k['email'], 'cidade': k['cidade'], 'uf': k['uf'],
+                     'contato': k['contato'], 'corrigidos': k['corrigidos'], 'ultima_compra': cl.get('ultima_compra')})
+    rows.sort(key=lambda r: (r['cliente'] or '').lower())
+    limite = min(int(request.args.get('limit', 500)), 2000)
+    return jsonify({'ok': True, 'clientes': rows[:limite], 'total_filtrado': len(rows), 'resumo': resumo,
+                    'pode_editar': _pode_editar_cadastro(), 'rotulos': cad_mod.ROTULOS})
+
+
+@app.route('/api/cadastro/pre-cadastros')
+@login_required
+def api_cadastro_pre():
+    """Clientes novos do app: aguardando cadastro no ERP / já vinculados (com divergências)."""
+    if session.get('role') not in ('admin', 'supervisor', 'viewer'):
+        return jsonify({'ok': False, 'error': 'Sem acesso'}), 403
+    c = _db_app()
+    try:
+        rows = sinc_mod.listar(c, request.args.get('status') or None)
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'pre_cadastros': rows, 'erp': _athenas_info(),
+                    'pode_sincronizar': session.get('role') in ('admin', 'supervisor')})
+
+
+@app.route('/api/cadastro/sincronizar', methods=['POST'])
+@login_required
+def api_cadastro_sincronizar():
+    """Roda agora a sincronia com o ERP (a carga noturna já roda sozinha). Usa a última carga do Athenas."""
+    if session.get('role') not in ('admin', 'supervisor'):
+        return jsonify({'ok': False, 'error': 'Só admin ou supervisor'}), 403
+    c = _db_app()
+    try:
+        with provider_sql.analytics_conn() as ac:
+            resumo = sinc_mod.sincronizar(c, ac, _usuario_evento())
+    finally:
+        c.close()
+    _invalidar_carteira()
+    return jsonify({'ok': True, 'resumo': resumo})
+
+
+@app.route('/api/cadastro/clientes/<int:codcli>/divergencia', methods=['POST'])
+@login_required
+def api_cadastro_divergencia(codcli):
+    if session.get('role') not in ('admin', 'supervisor'):
+        return jsonify({'ok': False, 'error': 'Só admin ou supervisor'}), 403
+    body = request.get_json() or {}
+    if body.get('acao') not in ('manter_erp', 'usar_vendedor'):
+        return jsonify({'ok': False, 'error': 'Ação inválida'}), 400
+    c = _db_app()
+    try:
+        with provider_sql.analytics_conn() as ac:
+            div = sinc_mod.resolver_divergencia(c, ac, codcli, body.get('campo'), body['acao'], _usuario_evento())
+    except LookupError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 404
+    except ValueError as e:
+        c.rollback()
+        return jsonify({'ok': False, 'error': f'O valor do vendedor não serve: {e}. Corrija no cadastro.'}), 400
+    finally:
+        c.close()
+    _invalidar_carteira()
+    return jsonify({'ok': True, 'divergencias': div})
+
+
+@app.route('/api/cadastro/clientes/<int:codcli>', methods=['GET', 'POST'])
+@login_required
+def api_cadastro_cliente(codcli):
+    cart = {c.get('codcli'): c for c in _carteira_no_escopo()}
+    if codcli not in cart:
+        return jsonify({'ok': False, 'error': 'Cliente fora da sua carteira'}), 403
+    c = _db_app()
+    try:
+        with provider_sql.analytics_conn() as ac:
+            if request.method == 'POST':
+                if not _pode_editar_cadastro():
+                    return jsonify({'ok': False, 'error': 'Sem permissão para editar cadastro'}), 403
+                try:
+                    mudou = cad_mod.salvar(ac, c, codcli, (request.get_json() or {}).get('campos') or {},
+                                           {'id': session.get('user_id'), 'nome': session.get('nome')})
+                except ValueError as e:
+                    c.rollback()
+                    return jsonify({'ok': False, 'error': str(e)}), 400
+                if mudou:
+                    _invalidar_carteira()
+            else:
+                mudou = None
+            k = cad_mod.obter(ac, c, codcli)
+            hist = cad_mod.historico(c, codcli)
+            pre = next((p for p in sinc_mod.listar(c, 'vinculado') if p['codcli'] == codcli), None)
+            troca = dono_mod.em_vigor(c, codcli)
+            vhist = dono_mod.historico(c, codcli)
+            with ac.cursor() as cur:
+                regua = dono_mod.regua(cur)
+    finally:
+        c.close()
+    vmap = _carregar_vendedores_map() or {}
+    nome_v = lambda cu: (vmap.get(str(cu)) or {}).get('nome') if cu is not None else None  # noqa: E731
+    if troca:
+        troca['antes_nome'] = nome_v(troca['antes'])
+    pode_trocar = _pode_trocar_vendedor()
+    return jsonify({'ok': True, 'codcli': codcli, 'cliente': cart[codcli].get('cliente'), 'cadastro': k,
+                    'historico': hist, 'mudou': mudou, 'pode_editar': _pode_editar_cadastro(), 'pre_cadastro': pre,
+                    'rotulos': cad_mod.ROTULOS,
+                    'vendedor': {'codusur': cart[codcli].get('codusur'), 'nome': nome_v(cart[codcli].get('codusur'))
+                                 or cart[codcli].get('vendedor'), 'troca': troca},
+                    'vendedor_hist': vhist, 'regua': regua, 'pode_trocar_vendedor': pode_trocar,
+                    'vendedores': sorted(({'codusur': int(cu), 'nome': v.get('nome') or f'Vendedor {cu}'}
+                                          for cu, v in vmap.items()), key=lambda x: x['nome'].lower()) if pode_trocar else []})
+
+
+def _pode_trocar_vendedor():
+    """Trocar o dono da carteira: só admin (decisão do Gabriel, 02/12)."""
+    return session.get('role') == 'admin'
+
+
+def _limpar_cache_analitico():
+    """Troca de vendedor mexe em carteira, ranking, metas, evolução…: nova geração de cache (o que estava
+    sendo calculado com o dado velho grava na geração antiga) e as chaves antigas somem."""
+    try:
+        _R.incr('multpel:cache:geracao')
+        if has_request_context():
+            g.pop('geracao_cache', None)
+        for padrao in _cache_ns_todas('*'):
+            for k in _R.scan_iter(padrao):
+                if k != 'multpel:cache:geracao':
+                    _R.delete(k)
+    except redis.RedisError as e:
+        print(f"[vendedor] limpar cache: {e}")
+
+
+@app.route('/api/cadastro/clientes/<int:codcli>/vendedor', methods=['POST'])
+@login_required
+def api_cadastro_trocar_vendedor(codcli):
+    if not _pode_trocar_vendedor():
+        return jsonify({'ok': False, 'error': 'Só o administrador troca o vendedor'}), 403
+    body = request.get_json() or {}
+    try:
+        codusur = int(body.get('codusur'))
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Escolha o vendedor'}), 400
+    c = _db_app()
+    try:
+        with provider_sql.analytics_conn() as ac:
+            r = dono_mod.trocar(c, ac, codcli, codusur, {'id': session.get('user_id'), 'nome': session.get('nome')},
+                                body.get('motivo'))
+    except LookupError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 404
+    except ValueError as e:
+        c.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    finally:
+        c.close()
+    if r:
+        _limpar_cache_analitico()
+    return jsonify({'ok': True, 'mudou': bool(r)})
+
+
+def _pedidos_app_por_produto(c, codcli):
+    """{codprod: data do pedido mais recente} dos pedidos do app que ainda não chegaram à base de
+    vendas (em aberto, ou faturados depois da última data carregada). Contam como reposição."""
+    ate = provider_sql.hoje_analitico()
+    with c.cursor() as cur:
+        cur.execute("""SELECT i.codprod, max(p.criado_em)::date FROM pedido p JOIN pedido_item i ON i.pedido_id = p.id
+                       WHERE p.codcli = %s AND i.codprod IS NOT NULL
+                         AND (p.status IN ('a_faturar', 'em_faturamento')
+                              OR (p.status IN ('faturado','parcial') AND p.criado_em::date > %s))
+                       GROUP BY i.codprod""", (codcli, ate))
+        return {cod: d for cod, d in cur.fetchall()}
+
+
+def _clientes_com_pedido_aberto():
+    """codcli com pedido do app A faturar (saem do "atender hoje": o pedido já existe)."""
+    try:
+        c = _db_app()
+        try:
+            with c.cursor() as cur:
+                cur.execute("SELECT DISTINCT codcli FROM pedido WHERE status IN ('a_faturar', 'em_faturamento') "
+                            "AND codcli IS NOT NULL")
+                return {r[0] for r in cur.fetchall()}
+        finally:
+            c.close()
+    except Exception as e:  # noqa: BLE001
+        print(f"[vendas] pedidos abertos: {e}")
+        return set()
+
+
+def _montar_pedido(body, cliente_do_pedido=None):
+    """Valida o corpo vindo do app e devolve (cabeçalho, itens calculados, totais).
+    `cliente_do_pedido` = (codcli, nome, codusur) do pedido que está sendo EDITADO: esse cliente vale mesmo
+    fora da carteira calculada (cliente novo recém-cadastrado no ERP ainda não tem venda)."""
+    cfg = _vendas_config()
+    empresas = {e['codigo'] for e in cfg['empresas']}
+    empresa = int(body.get('empresa') or 1)
+    if empresa not in empresas:
+        raise ValueError('Empresa inválida')
+    codcli = body.get('codcli')
+    cliente_novo = None
+    cart = {c.get('codcli'): c for c in _carteira_no_escopo()}
+    if codcli not in (None, ''):
+        codcli = int(codcli)
+        if codcli in cart:
+            cli_nome = cart[codcli].get('cliente')
+            dono = cart[codcli].get('codusur')
+        elif cliente_do_pedido and cliente_do_pedido[0] == codcli:
+            _, cli_nome, dono = cliente_do_pedido
+        else:
+            raise PermissionError('Cliente fora da sua carteira')
+    else:
+        cn = body.get('cliente_novo') or {}
+        nome = (cn.get('nome') or '').strip()
+        if not nome:
+            raise ValueError('Informe o cliente')
+        campos = ('nome', 'cnpj', 'telefone', 'cidade', 'fantasia', 'uf', 'endereco', 'bairro', 'cep', 'email',
+                  'contato', 'situacao', 'atividade', 'fonte')
+        cliente_novo = {k: str(cn.get(k) or '').strip()[:300] for k in campos if str(cn.get(k) or '').strip()}
+        cliente_novo['nome'] = nome
+        codcli, cli_nome, dono = None, nome, None
+    itens_in = body.get('itens') or []
+    if not itens_in:
+        raise ValueError('O pedido não tem itens')
+    c = _db_app()
+    try:
+        tabela = ped_mod.tabela_precos(c)
+    finally:
+        c.close()
+    with provider_sql.analytics_conn() as ac:
+        cat = {p['codprod']: p for p in ped_mod.catalogo(ac, tabela)}
+        ult_cli = {s['codprod']: s.get('ultimo_preco') for s in (ped_mod.sugestoes(ac, codcli) if codcli else [])}
+    itens = []
+    for it in itens_in:
+        cod = it.get('codprod')
+        prod = cat.get(int(cod)) if cod not in (None, '') else None
+        if prod is None:
+            raise ValueError(f"Produto {cod} não encontrado")
+        ref, tipo = ped_mod.preco_referencia(tabela.get(prod['codprod']), it.get('tipo_preco'),
+                                             ult_cli.get(prod['codprod']), prod.get('ultimo_preco'))
+        itens.append({'codprod': prod['codprod'], 'descricao': prod['descricao'], 'unidade': prod.get('unidade'),
+                      'qtd': it.get('qtd'), 'tipo_preco': tipo, 'preco_ref': ref,
+                      'preco_unit': it.get('preco_unit'), 'ipi_pct': prod.get('ipi_pct') or 0})
+    prazo = (body.get('prazo') or '').strip() or None
+    # desconto da CONDIÇÃO escolhida (cadastro comercial). Nome que não existe mais (pedido antigo na fila
+    # do celular) passa sem desconto — não trava o envio.
+    cond = next((x for x in cfg['condicoes'] if prazo and x['nome'].lower() == prazo.lower()), None)
+    desc_cond = float(cond['desconto_pct']) if cond else 0.0
+    a_vista = desc_cond > 0
+    calc, totais = ped_mod.calcular(itens, a_vista=a_vista, desconto_avista_pct=desc_cond)
+    if cfg['pedido_minimo'] and float(totais['total']) < cfg['pedido_minimo']:
+        raise ValueError(f"Pedido mínimo: R$ {cfg['pedido_minimo']:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.'))
+    codusur = int(session['codusur']) if _eh_vendedor() else dono
+    vend_nome = (_carregar_vendedores_map().get(str(codusur)) or {}).get('nome') if codusur else None
+    cab = {'uuid': (body.get('uuid') or '').strip() or None, 'empresa': empresa, 'codcli': codcli,
+           'cliente_nome': cli_nome, 'cliente_novo': cliente_novo, 'codusur': codusur,
+           'vendedor_nome': vend_nome or session.get('nome'), 'prazo': prazo, 'a_vista': a_vista,
+           'observacao': (body.get('observacao') or '').strip() or None}
+    return cab, calc, totais
+
+
+def _json_decimais(o):
+    if isinstance(o, dict):
+        return {k: _json_decimais(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [_json_decimais(v) for v in o]
+    if hasattr(o, 'quantize'):
+        return float(o)
+    return o
+
+
+@app.route('/api/vendas/pedidos/simular', methods=['POST'])
+@login_required
+def api_vendas_simular():
+    """Cálculo do servidor para a tela conferir antes de enviar (não grava)."""
+    if session.get('role') == 'viewer':
+        return jsonify({'ok': False, 'error': 'Perfil só de leitura'}), 403
+    try:
+        cab, itens, totais = _montar_pedido(request.get_json() or {})
+    except PermissionError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 403
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    return jsonify(_json_decimais({'ok': True, 'itens': itens, 'totais': totais, 'avisos': _avisos_pedido(totais)}))
+
+
+def _pct_desconto(desconto_tabela, total_itens):
+    """% do desconto sobre o valor de TABELA dos itens (itens já com desconto + o desconto dado)."""
+    d, s = float(desconto_tabela or 0), float(total_itens or 0)
+    return d / (s + d) * 100 if d > 0 and s + d > 0 else 0.0
+
+
+def _avisos_pedido(totais):
+    cfg = _vendas_config()
+    pct = _pct_desconto(totais.get('desconto_tabela'), totais.get('subtotal'))
+    if cfg['desconto_max_pct'] and pct > cfg['desconto_max_pct']:
+        return [f"Desconto de {pct:.1f}% sobre a tabela — acima do limite de {cfg['desconto_max_pct']:g}%. "
+                "O pedido chega marcado para o escritório conferir."]
+    return []
+
+
+@app.route('/api/vendas/pedidos', methods=['POST'])
+@login_required
+def api_vendas_pedido_criar():
+    if session.get('role') == 'viewer':
+        return jsonify({'ok': False, 'error': 'Perfil só de leitura não tira pedido'}), 403
+    try:
+        cab, itens, totais = _montar_pedido(request.get_json() or {})
+    except PermissionError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 403
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    c = _db_app()
+    try:
+        pid, novo = ped_mod.gravar(c, cab, itens, totais, {'id': session.get('user_id'), 'nome': session.get('nome')})
+        if novo and cab.get('cliente_novo') and not cab.get('codcli'):
+            sinc_mod.registrar_pre_cadastro(c, pid, cab['cliente_novo'], cab.get('codusur'), cab.get('vendedor_nome'),
+                                            session.get('user_id'))
+        ped = ped_mod.obter(c, pid)
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'novo': novo, 'pedido': ped}), (201 if novo else 200)
+
+
+def _pode_ver_pedido(ped):
+    return not _eh_vendedor() or ped.get('codusur') == int(session['codusur'])
+
+
+@app.route('/api/vendas/pedidos')
+@login_required
+def api_vendas_pedidos():
+    status = [s for s in (request.args.get('status') or '').split(',') if s in ped_mod.STATUS]
+    c = _db_app()
+    try:
+        rows = ped_mod.listar(c, codusur=int(session['codusur']) if _eh_vendedor() else None,
+                              status=status or None, limite=min(int(request.args.get('limit', 200)), 500))
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'pedidos': rows})
+
+
+def _acao_vendedor(pid, fn):
+    """Ação do vendedor no próprio pedido (admin/supervisor também podem, em nome dele)."""
+    c = _db_app()
+    try:
+        ped = ped_mod.obter(c, pid)
+        if not ped or not _pode_ver_pedido(ped) or session.get('role') == 'viewer':
+            return jsonify({'ok': False, 'error': 'Pedido não encontrado'}), 404
+        fn(c)
+        ped = ped_mod.obter(c, pid)
+    except PermissionError as e:
+        c.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 403
+    except LookupError as e:
+        c.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 404
+    except ValueError as e:
+        c.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'pedido': ped})
+
+
+@app.route('/api/vendas/pedidos/<int:pid>', methods=['PUT'])
+@login_required
+def api_vendas_pedido_editar(pid):
+    """Edição do pedido ainda A faturar (itens, prazo, observação). O preço é recalculado aqui."""
+    body = request.get_json() or {}
+
+    def fn(c):
+        ped = ped_mod.obter(c, pid)
+        body['codcli'] = ped.get('codcli')
+        if not ped.get('codcli'):
+            body['cliente_novo'] = ped.get('cliente_novo') or {'nome': ped.get('cliente_nome')}
+        cab, itens, totais = _montar_pedido(body, (ped.get('codcli'), ped.get('cliente_nome'), ped.get('codusur')))
+        ped_mod.editar(c, pid, cab, itens, totais, _usuario_evento())
+    return _acao_vendedor(pid, fn)
+
+
+@app.route('/api/vendas/pedidos/<int:pid>/cancelar', methods=['POST'])
+@login_required
+def api_vendas_pedido_cancelar(pid):
+    body = request.get_json() or {}
+    return _acao_vendedor(pid, lambda c: ped_mod.cancelar(c, pid, body.get('motivo'), _usuario_evento(), por_vendedor=True))
+
+
+@app.route('/api/vendas/pedidos/<int:pid>/solicitar', methods=['POST'])
+@login_required
+def api_vendas_pedido_solicitar(pid):
+    body = request.get_json() or {}
+    return _acao_vendedor(pid, lambda c: ped_mod.solicitar_alteracao(c, pid, body.get('mensagem'), _usuario_evento()))
+
+
+@app.route('/api/vendas/pedidos/<int:pid>')
+@login_required
+def api_vendas_pedido(pid):
+    c = _db_app()
+    try:
+        ped = ped_mod.obter(c, pid)
+    finally:
+        c.close()
+    if not ped or not _pode_ver_pedido(ped):
+        return jsonify({'ok': False, 'error': 'Pedido não encontrado'}), 404
+    return jsonify({'ok': True, 'pedido': ped})
+
+
+@app.route('/api/vendas/pedidos/<int:pid>/pdf')
+@login_required
+def api_vendas_pedido_pdf(pid):
+    """PDF do pedido para o cliente (layout e dados da empresa em pdf_pedido.py / app/marca/)."""
+    import pdf_pedido
+    c = _db_app()
+    try:
+        ped = ped_mod.obter(c, pid)
+        if not ped or not _pode_ver_pedido(ped):
+            return Response('Pedido não encontrado', status=404)
+        cliente = None
+        if ped.get('codcli'):
+            try:
+                with provider_sql.analytics_conn() as ac:
+                    cliente = cad_mod.obter(ac, c, int(ped['codcli']))
+            except Exception as e:  # noqa: BLE001 — sem o cadastro o PDF sai só com o nome
+                print(f"[pdf pedido] cadastro do cliente indisponível ({e})")
+    finally:
+        c.close()
+    cfg = _vendas_config()
+    emp = {e['codigo']: e['nome'] for e in cfg['empresas']}.get(ped['empresa'], '')
+    pdf = pdf_pedido.gerar(ped, ped['empresa'], emp, cliente)
+    resp = Response(pdf, mimetype='application/pdf')
+    resp.headers['Content-Disposition'] = f'inline; filename="pedido-{ped["id"]}.pdf"'
+    return resp
+
+
+# ══════════════════════════ Fila do faturamento (/faturamento) ══════════════════════════
+# O pedido do app cai aqui como "A faturar". Quem emite a nota no ERP volta e registra o número
+# (Faturado ou Faturado parcial), ou cancela com motivo. Admin e supervisor operam; viewer só vê;
+# vendedor não entra (ele acompanha os próprios pedidos no app). Toda ação vira evento no histórico.
+
+def _pode_ver_fila():
+    return session.get('role') in ('admin', 'supervisor', 'viewer')
+
+
+def _pode_operar_fila():
+    return session.get('role') in ('admin', 'supervisor')
+
+
+def _usuario_evento():
+    return {'id': session.get('user_id'), 'nome': session.get('nome')}
+
+
+@app.route('/faturamento')
+@login_required
+def faturamento_page():
+    if not _pode_ver_fila():
+        return redirect('/')
+    return send_from_directory('.', 'faturamento.html')
+
+
+@app.route('/api/dados/atualizacao')
+@login_required
+def api_dados_atualizacao():
+    """Selo do cabeçalho: até que dia vão as vendas da base e quando o ERP foi lido."""
+    out = {'ok': True, 'vendas_ate': None, 'erp_em': None}
+    try:
+        out['vendas_ate'] = provider_sql.hoje_analitico().strftime('%d/%m/%Y')
+    except Exception as e:  # noqa: BLE001
+        print(f"[dados] vendas_ate: {e}")
+    a = _athenas_info()
+    if a and a.get('carregado_em'):
+        from zoneinfo import ZoneInfo
+        quando = datetime.fromisoformat(a['carregado_em']).astimezone(ZoneInfo('America/Sao_Paulo'))
+        out['erp_em'] = quando.strftime('%d/%m %H:%M')
+    return jsonify(out)
+
+
+@app.route('/api/faturamento/fila')
+@login_required
+def api_faturamento_fila():
+    if not _pode_ver_fila():
+        return jsonify({'ok': False, 'error': 'Sem acesso à fila do faturamento'}), 403
+    status = [s for s in (request.args.get('status') or 'a_faturar').split(',') if s in ped_mod.STATUS] or ['a_faturar']
+    if 'a_faturar' in status and 'em_faturamento' not in status:
+        status.append('em_faturamento')            # a aba "A faturar" mostra também os que estão sendo emitidos
+    c = _db_app()
+    try:
+        rows = ped_mod.listar(c, status=status, limite=min(int(request.args.get('limit', 300)), 1000))
+        resumo = ped_mod.resumo_fila(c)
+    finally:
+        c.close()
+    notas = _notas_athenas_para(rows) if 'a_faturar' in status else {}
+    lim = _vendas_config()['desconto_max_pct']
+    for r in rows:
+        r['notas_sugeridas'] = notas.get(r['id'], [])
+        r['desconto_pct'] = round(_pct_desconto(r.get('desconto_tabela'), r.get('subtotal') or r.get('total')), 1)
+        r['desconto_acima_max'] = bool(lim and r['desconto_pct'] > lim)
+    return jsonify({'ok': True, 'pedidos': rows, 'resumo': resumo, 'pode_operar': _pode_operar_fila(),
+                    'athenas': _athenas_info()})
+
+
+@app.route('/api/faturamento/pedidos/<int:pid>')
+@login_required
+def api_faturamento_pedido(pid):
+    if not _pode_ver_fila():
+        return jsonify({'ok': False, 'error': 'Sem acesso à fila do faturamento'}), 403
+    c = _db_app()
+    try:
+        ped = ped_mod.obter(c, pid)
+    finally:
+        c.close()
+    if not ped:
+        return jsonify({'ok': False, 'error': 'Pedido não encontrado'}), 404
+    ped['notas_sugeridas'] = _notas_athenas_para([ped]).get(pid, []) if ped['status'] in ('a_faturar', 'em_faturamento') else []
+    ped['pre_cadastro'] = None
+    if ped.get('pre_cadastro_id'):
+        c = _db_app()
+        try:
+            ped['pre_cadastro'] = next((x for x in sinc_mod.listar(c) if x['id'] == ped['pre_cadastro_id']), None)
+        finally:
+            c.close()
+    return jsonify({'ok': True, 'pedido': ped, 'pode_operar': _pode_operar_fila(), 'erp': _athenas_info()})
+
+
+def _acao_fila(pid, fn):
+    if not _pode_operar_fila():
+        return jsonify({'ok': False, 'error': 'Só admin ou supervisor operam a fila'}), 403
+    c = _db_app()
+    try:
+        out = fn(c)
+        ped = ped_mod.obter(c, pid)
+    except ped_mod.PedidoAlterado as e:
+        # mudou depois que a tela abriu: devolve a versão atual para a tela redesenhar e a pessoa conferir
+        c.rollback()
+        atual = ped_mod.obter(c, pid)
+        c.close()
+        return jsonify({'ok': False, 'error': str(e), 'alterado': True, 'pedido': atual}), 409
+    except LookupError as e:
+        c.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 404
+    except ValueError as e:
+        c.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'resultado': out, 'pedido': ped})
+
+
+@app.route('/api/faturamento/pedidos/<int:pid>/faturar', methods=['POST'])
+@login_required
+def api_faturamento_faturar(pid):
+    body = request.get_json() or {}
+
+    def fn(c):
+        try:
+            qtds = {int(k): v for k, v in (body.get('qtds') or {}).items()} if body.get('qtds') else None
+        except (TypeError, ValueError):
+            raise ValueError('Quantidades inválidas')
+        return ped_mod.faturar(c, pid, body.get('nf'), _usuario_evento(), qtds, body.get('versao'))
+    return _acao_fila(pid, fn)
+
+
+@app.route('/api/faturamento/pedidos/<int:pid>/cancelar', methods=['POST'])
+@login_required
+def api_faturamento_cancelar(pid):
+    body = request.get_json() or {}
+    return _acao_fila(pid, lambda c: ped_mod.cancelar(c, pid, body.get('motivo'), _usuario_evento(), versao=body.get('versao')))
+
+
+@app.route('/api/faturamento/pedidos/<int:pid>/iniciar', methods=['POST'])
+@login_required
+def api_faturamento_iniciar(pid):
+    body = request.get_json() or {}
+    return _acao_fila(pid, lambda c: ped_mod.iniciar_faturamento(c, pid, _usuario_evento(), body.get('versao')))
+
+
+@app.route('/api/faturamento/pedidos/<int:pid>/devolver', methods=['POST'])
+@login_required
+def api_faturamento_devolver(pid):
+    return _acao_fila(pid, lambda c: ped_mod.devolver_para_fila(c, pid, _usuario_evento()))
+
+
+@app.route('/api/faturamento/pedidos/<int:pid>/cancelar-faturamento', methods=['POST'])
+@login_required
+def api_faturamento_cancelar_faturamento(pid):
+    body = request.get_json() or {}
+    return _acao_fila(pid, lambda c: ped_mod.cancelar_faturamento(c, pid, body.get('motivo'), _usuario_evento(), body.get('versao')))
+
+
+@app.route('/api/faturamento/pedidos/<int:pid>/reativar', methods=['POST'])
+@login_required
+def api_faturamento_reativar(pid):
+    return _acao_fila(pid, lambda c: ped_mod.reativar(c, pid, _usuario_evento()))
+
+
+@app.route('/api/faturamento/pedidos/<int:pid>/resolver-solicitacao', methods=['POST'])
+@login_required
+def api_faturamento_resolver(pid):
+    body = request.get_json() or {}
+    return _acao_fila(pid, lambda c: ped_mod.resolver_solicitacao(c, pid, _usuario_evento(), body.get('resposta')))
+
+
+@app.route('/api/faturamento/pedidos/<int:pid>/reabrir', methods=['POST'])
+@login_required
+def api_faturamento_reabrir(pid):
+    return _acao_fila(pid, lambda c: ped_mod.reabrir(c, pid, _usuario_evento()))
+
+
+@app.route('/api/faturamento/pedidos/<int:pid>/cliente', methods=['POST'])
+@login_required
+def api_faturamento_cliente(pid):
+    """Vincula o cliente novo do app a um cliente da base (busca por nome)."""
+    body = request.get_json() or {}
+    try:
+        codcli = int(body.get('codcli'))
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Escolha o cliente da base'}), 400
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT cliente FROM pcclient WHERE codcli = %s", (codcli,))
+        r = cur.fetchone()
+    if not r:
+        return jsonify({'ok': False, 'error': 'Cliente não encontrado na base'}), 404
+    def fn(c):
+        ped_mod.completar_cliente(c, pid, codcli, r[0], _usuario_evento())
+        with provider_sql.analytics_conn() as ac:
+            sinc_mod.vincular_manual(c, ac, pid, codcli, _usuario_evento())
+    return _acao_fila(pid, fn)
+
+
+@app.route('/api/faturamento/clientes')
+@login_required
+def api_faturamento_clientes():
+    if not _pode_ver_fila():
+        return jsonify({'ok': False, 'error': 'Sem acesso'}), 403
+    q = (request.args.get('q') or '').strip()
+    if len(q) < 2:
+        return jsonify({'ok': True, 'clientes': []})
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT codcli, cliente FROM pcclient WHERE cliente ILIKE %s ORDER BY cliente LIMIT 20", (f'%{q}%',))
+        out = [{'codcli': a, 'cliente': b} for a, b in cur.fetchall()]
+    return jsonify({'ok': True, 'clientes': out})
+
+
+# ── Notas do Athenas (tabelas athenas_* gravadas pela carga noturna, carga/athenas.py) ──
+
+def _dia_br(iso):
+    """Data (AAAA-MM-DD) de um timestamp ISO no fuso de Brasília — o pedido das 21h30 é do mesmo dia da nota."""
+    from zoneinfo import ZoneInfo
+    try:
+        return datetime.fromisoformat(iso).astimezone(ZoneInfo('America/Sao_Paulo')).date().isoformat()
+    except (TypeError, ValueError):
+        return str(iso)[:10]
+
+
+def _athenas_info():
+    """Data da última carga do Athenas (ou None se ainda não houve)."""
+    try:
+        with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+            cur.execute("SELECT to_regclass('athenas_carga')")
+            if not cur.fetchone()[0]:
+                return None
+            cur.execute("SELECT max(carregado_em), max(dados_ate) FROM athenas_carga")
+            em, ate = cur.fetchone()
+            return {'carregado_em': em.isoformat() if em else None, 'dados_ate': ate.isoformat() if ate else None}
+    except Exception as e:  # noqa: BLE001
+        print(f"[faturamento] athenas_info: {e}")
+        return None
+
+
+def _notas_athenas_para(pedidos):
+    """Para cada pedido em aberto, as notas de venda do Athenas do MESMO cliente emitidas a partir do
+    dia do pedido e ainda não usadas por outro pedido. Ordena pela diferença de valor. Só sugere:
+    quem confirma é o faturamento."""
+    alvos = [p for p in pedidos if p.get('codcli') and p.get('status') in ('a_faturar', 'em_faturamento')]
+    if not alvos:
+        return {}
+    try:
+        c = _db_app()
+        try:
+            with c.cursor() as cur:
+                cur.execute("SELECT empresa, nf FROM pedido WHERE nf IS NOT NULL")
+                usadas = {(int(emp), n.strip()) for emp, nfs in cur.fetchall() for n in nfs.split(',')}
+        finally:
+            c.close()
+        with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+            cur.execute("SELECT to_regclass('athenas_nota')")
+            if not cur.fetchone()[0]:
+                return {}
+            cur.execute("""SELECT n.empresa, n.numero, n.data, n.valor, n.codcli
+                           FROM athenas_nota n
+                           WHERE n.venda AND NOT n.cancelada AND n.codcli = ANY(%s)
+                             AND n.data >= %s""",
+                        ([p['codcli'] for p in alvos], min(_dia_br(p['criado_em']) for p in alvos)))
+            notas = cur.fetchall()
+    except Exception as e:  # noqa: BLE001
+        print(f"[faturamento] notas athenas: {e}")
+        return {}
+    out = {}
+    for p in alvos:
+        dia = _dia_br(p['criado_em'])
+        cands = []
+        for emp, num, data, valor, codcli in notas:
+            if codcli != p['codcli'] or int(emp) != int(p['empresa']) or data.isoformat() < dia \
+                    or (int(emp), str(num)) in usadas:
+                continue
+            dif = float(valor) - float(p['total'] or 0)
+            cands.append({'nf': str(num), 'data': data.isoformat(), 'valor': float(valor), 'diferenca': round(dif, 2)})
+        cands.sort(key=lambda x: (abs(x['diferenca']), x['data']))
+        if cands:
+            out[p['id']] = cands[:3]
+    return out
 
 
 if __name__ == '__main__':

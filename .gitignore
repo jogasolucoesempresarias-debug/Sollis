@@ -35,3 +35,6 @@ itens_sem_fator_caixa.csv
 *.xlsx
 *.pdf
 relatorio_*.csv
+
+# Marca e dados das empresas do cliente (PDF do pedido) — nunca no repositório público
+/marca/

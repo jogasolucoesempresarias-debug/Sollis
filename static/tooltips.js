@@ -17,11 +17,13 @@
 
   var TIPS = {
     index: {
-      'Série temporal — 12 meses': 'Venda e lucro mês a mês nos últimos 12 meses.',
-      'YoY — Métricas-chave (12m)': 'Últimos 12 meses vs. os 12 meses anteriores (venda, lucro, clientes, mix). Move devagar de propósito: é tendência de longo prazo. O % embaixo dos cards é outra conta — lá o mês atual é comparado com o mesmo período do ano passado.',
-      'Top 10 departamentos por lucro (12m)': 'Departamentos que mais deram lucro nos últimos 12 meses. Clique para ver os clientes.',
-      'Top 10 vendedores por lucro (12m)': 'Vendedores que mais deram lucro nos últimos 12 meses.',
-      'Top 10 clientes por lucro (12m)': 'Clientes que mais deram lucro nos últimos 12 meses.'
+      'Série temporal — 12 meses': 'Venda mês a mês nos últimos 12 meses.',
+      'YoY — Métricas-chave (12m)': 'Últimos 12 meses vs. os 12 meses anteriores (venda, clientes, mix). Move devagar de propósito: é tendência de longo prazo. O % embaixo dos cards é outra conta — lá o mês atual é comparado com o mesmo período do ano passado.',
+      'Top 10 departamentos por lucro (12m)': 'Departamentos que mais venderam nos últimos 12 meses, com a fatia de cada um. Clique para ver os clientes.',
+      'Top 10 vendedores por lucro (12m)': 'Vendedores que mais venderam nos últimos 12 meses.',
+      'Top 10 vendedores por venda (12m)': 'Vendedores que mais venderam nos últimos 12 meses.',
+      'Top 10 clientes por lucro (12m)': 'Clientes que mais compraram nos últimos 12 meses.',
+      'Top 10 clientes por venda (12m)': 'Clientes que mais compraram nos últimos 12 meses.'
     },
     radar: {
       'Radar de Produtos': 'Produtos e clientes que reduziram ou pararam de comprar — onde a receita está escorrendo.',
@@ -84,7 +86,8 @@
       'Receita perdida acumulada': 'Receita projetada perdida por atraso: venda mensal × meses de atraso além do ciclo. Acumula enquanto o cliente não volta.'
     },
     vendedores: {
-      'Top 10 por Lucro 12m': 'Os 10 vendedores com maior lucro nos últimos 12 meses.',
+      'Top 10 por Lucro 12m': 'Os 10 vendedores com maior venda nos últimos 12 meses.',
+      'Top 10 por Venda 12m': 'Os 10 vendedores com maior venda nos últimos 12 meses.',
       'Distribuição: Cobertura da base': 'Quantos vendedores caem em cada faixa de cobertura da base (clientes da base ativa atendidos por ele no mês fechado ÷ base ativa).',
       'Ticket': 'Ticket médio de venda do vendedor (valor médio por cliente atendido).',
       'Time (Supervisor)': 'Supervisor/equipe do vendedor.',
@@ -93,7 +96,8 @@
     },
     vendedor: {
       '⚠ Alertas acionáveis': 'Clientes que precisam de contato agora (vencidos, em risco, com receita a perder).',
-      'Série 12m (Venda + Lucro)': 'Venda e lucro do vendedor mês a mês nos últimos 12 meses.',
+      'Série 12m (Venda + Lucro)': 'Venda do vendedor mês a mês nos últimos 12 meses.',
+      'Série 12m (Venda)': 'Venda do vendedor mês a mês nos últimos 12 meses.',
       'Sua carteira (RFM)': 'Segmentação RFM dos clientes do vendedor.',
       'Sua carteira (ordenada por receita perdida)': 'Clientes ordenados pela receita projetada perdida (quem está atrasado e vale mais aparece primeiro).',
       'Segmento': 'Segmento RFM do cliente (champion, fiel, em risco, perdido…).',
@@ -103,6 +107,7 @@
     },
     categorias: {
       'Treemap — Departamentos (tamanho = venda, cor = margem)': 'Cada bloco é um departamento: o tamanho é a venda 12m e a cor é a margem.',
+      'Treemap — Departamentos (tamanho = venda, cor = participação)': 'Cada bloco é um departamento: o tamanho e a cor mostram a fatia da venda 12m.',
       'Top 10 Fornecedores (12m)': 'Os 10 fornecedores com maior venda nos últimos 12 meses.',
       'Clientes únicos': 'Nº de clientes distintos que compraram do departamento (12m).',
       'Produtos únicos': 'Nº de produtos distintos vendidos no departamento (12m).',

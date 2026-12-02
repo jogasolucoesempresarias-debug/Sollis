@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Cadastros</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="/static/fetch-resiliente.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .top-bar { padding: 14px 26px; display: flex; justify-content: space-between; align-items: center;
+             gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--border);
+             background: rgba(var(--surface-rgb), 0.7); backdrop-filter: blur(6px); }
+  .top-bar .brand { display: flex; align-items: center; gap: 12px; }
+  .top-bar .brand .mark { width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+  .top-bar h1 { font-size: 1.3rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .meta { font-size: 0.74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+  .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn-sm { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+    font-family: 'DM Sans', sans-serif; font-weight: 500; font-size: 0.78rem; border-radius: 7px; cursor: pointer;
+    text-decoration: none; display: inline-block; }
+  .btn-sm:hover, .btn-sm.active { border-color: var(--accent); color: var(--accent); }
+  .container { max-width: 1320px; margin: 0 auto; padding: 26px 22px 60px; }
+  h2 { font-size: 1.3rem; margin-bottom: 4px; }
+  .sub { color: var(--text-dim); font-size: .85rem; margin-bottom: 18px; }
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 14px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+         cursor: pointer; text-align: left; color: inherit; font: inherit; }
+  .kpi.on { border-color: var(--accent); }
+  .kpi .l { font-size: .68rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); }
+  .kpi .v { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }
+  .busca { display: flex; gap: 10px; margin-bottom: 12px; }
+  input[type=text] { background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 9px 12px; font-family: inherit; font-size: .9rem; }
+  .painel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 4px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: .68rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); font-weight: 600; white-space: nowrap; }
+  tbody tr.lin { cursor: pointer; }
+  tbody tr.lin:hover td { background: var(--surface2); }
+  .mono { font-family: 'JetBrains Mono', monospace; font-size: .8rem; white-space: nowrap; }
+  .dim { color: var(--text-dim); font-size: .78rem; }
+  .falta { color: #fb923c; font-size: .76rem; }
+  .badge { font-size: .68rem; padding: 2px 7px; border-radius: 20px; display: inline-block; white-space: nowrap;
+           background: rgba(167,139,250,.16); color: #a78bfa; }
+  .vazio { color: var(--text-dim); padding: 28px; text-align: center; }
+  .fundo { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; z-index: 50; }
+  .gaveta { position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 100%); background: var(--bg);
+            border-left: 1px solid var(--border); overflow-y: auto; padding: 22px; z-index: 51; display: none; }
+  .aberta .fundo, .aberta .gaveta { display: block; }
+  .gaveta h3 { font-size: 1.15rem; margin-bottom: 2px; }
+  .fechar { float: right; }
+  .bloco { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-top: 14px; }
+  .bloco h4 { font-size: .72rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); margin-bottom: 8px; }
+  .grade { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+  .grade .inteira { grid-column: 1 / -1; }
+  .grade label { font-size: .68rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); display: block; margin-bottom: 3px; }
+  .grade input, .grade textarea { width: 100%; background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-family: inherit; font-size: .88rem; }
+  .grade textarea { min-height: 64px; resize: vertical; }
+  .grade .corr input, .grade .corr textarea { border-color: #a78bfa; }
+  .erp { font-size: .72rem; color: var(--text-dim); margin-top: 3px; }
+  .erp a { color: var(--accent); cursor: pointer; }
+  .btn { padding: 9px 16px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface2);
+         color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--sobre-accent); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .msg { font-size: .85rem; margin-top: 8px; }
+  .msg.erro { color: #f87171; } .msg.ok { color: #34d399; }
+  .ev { font-size: .8rem; padding: 5px 0; border-bottom: 1px dashed var(--border); }
+  .ev:last-child { border-bottom: 0; }
+  @media (max-width: 860px) { .kpis { grid-template-columns: repeat(2, 1fr); } .grade { grid-template-columns: 1fr; } }
+
+  /* tabela com rolagem própria: barra lateral sempre à vista e cabeçalho fixo */
+  .painel { max-height: calc(100vh - 170px); overflow: auto; }
+  .painel thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+  td.quebra { overflow-wrap: anywhere; min-width: 160px; max-width: 320px; }
+</style>
+</head>
+<!-- Sem dado embutido: tudo vem de /api/cadastro/* (protegido, no escopo da carteira de quem pede). -->
+<body data-page="cadastros">
+<div class="top-bar" data-joga-header data-titulo="Cadastros"></div>
+<script src="/static/joga-header.js"></script>
+
+<div class="container">
+  <h2>Cadastro de clientes</h2>
+  <div class="sub">Dados do ERP com as correções feitas aqui. A correção vale por cima do ERP (a carga noturna não
+    apaga) e fica no histórico de cada cliente.</div>
+  <div class="bloco" id="blocoNovos" hidden style="margin:0 0 14px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <h4 style="margin:0">Clientes novos do app</h4>
+      <div style="display:flex;gap:8px;align-items:center"><span class="dim" id="erpInfo"></span>
+        <button class="btn" id="btnSinc" onclick="sincronizar()" hidden>Verificar no ERP agora</button></div></div>
+    <div class="dim" style="margin:6px 0 8px">Cadastrados pelo vendedor no app. Quando o faturamento cadastra no Athenas (mesmo CNPJ/CPF),
+      o cliente entra na base e os pedidos se ligam sozinhos na leitura noturna do ERP.</div>
+    <div id="listaNovos"></div><div class="msg" id="msgSinc"></div>
+  </div>
+  <div class="kpis" id="kpis"></div>
+  <div class="busca"><input type="text" id="q" placeholder="Buscar por nome, razão social, CNPJ, telefone, cidade ou e-mail" style="flex:1" autocomplete="off"></div>
+  <div class="painel"><table>
+    <thead><tr><th>Cliente</th><th>CNPJ/CPF</th><th>Telefone</th><th>E-mail</th><th>Cidade/UF</th><th>Contato</th><th>Vendedor</th></tr></thead>
+    <tbody id="corpo"><tr><td colspan="7" class="vazio">Carregando…</td></tr></tbody>
+  </table></div>
+  <div class="dim" id="rodape" style="margin-top:8px"></div>
+</div>
+
+<div id="gav"><div class="fundo" onclick="fechar()"></div><div class="gaveta" id="gaveta"></div></div>
+
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hora = s => s ? new Date(s).toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}) : '';
+const doc = d => { d = String(d || ''); return d.length === 14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')
+  : d.length === 11 ? d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4') : d; };
+const fone = d => { d = String(d || ''); return d.length === 11 ? d.replace(/^(\d{2})(\d{5})(\d{4})$/, '($1) $2-$3')
+  : d.length === 10 ? d.replace(/^(\d{2})(\d{4})(\d{4})$/, '($1) $2-$3') : d; };
+let estado = {filtro: '', q: '', atual: null};
+const CAMPOS = [['razao_social', 'Razão social', 'inteira'], ['fantasia', 'Nome fantasia', 'inteira'], ['cnpj', 'CNPJ/CPF'],
+  ['contato', 'Contato'], ['whatsapp', 'WhatsApp'], ['telefone', 'Telefone'], ['celular', 'Celular'], ['email', 'E-mail', 'inteira'],
+  ['endereco', 'Endereço', 'inteira'], ['bairro', 'Bairro'], ['cep', 'CEP'], ['cidade', 'Cidade'], ['uf', 'UF'],
+  ['observacao', 'Observação', 'inteira']];
+
+async function api(url, opts) {
+  const r = await fetch(url, Object.assign({credentials: 'same-origin', headers: {'Content-Type': 'application/json'}}, opts || {}));
+  const j = await r.json().catch(() => ({ok: false, error: 'Resposta inválida do servidor'}));
+  if (!r.ok || !j.ok) throw new Error(j.error || ('Erro ' + r.status));
+  return j;
+}
+
+async function carregar() {
+  const corpo = document.getElementById('corpo');
+  try {
+    const p = new URLSearchParams({q: estado.q, filtro: estado.filtro, limit: 1000});
+    const j = await api('/api/cadastro/clientes?' + p);
+    kpis(j.resumo);
+    document.getElementById('rodape').textContent = `${j.total_filtrado} cliente(s)` + (j.total_filtrado > j.clientes.length ? ` · mostrando ${j.clientes.length}` : '');
+    if (!j.clientes.length) { corpo.innerHTML = '<tr><td colspan="7" class="vazio">Nenhum cliente encontrado.</td></tr>'; return; }
+    corpo.innerHTML = j.clientes.map(c => `<tr class="lin" onclick="abrir(${c.codcli})">
+      <td><b>${esc(c.cliente)}</b>${c.corrigidos.length ? ' <span class="badge" title="Campos corrigidos na plataforma">corrigido</span>' : ''}
+        ${c.razao_social && c.razao_social.toLowerCase() !== String(c.cliente || '').toLowerCase() ? `<div class="dim">${esc(c.razao_social)}</div>` : ''}</td>
+      <td class="mono">${c.cnpj ? esc(doc(c.cnpj)) : '<span class="falta">sem CNPJ</span>'}</td>
+      <td class="mono">${c.telefone ? esc(fone(c.telefone)) : '<span class="falta">sem telefone</span>'}</td>
+      <td class="quebra">${c.email ? esc(String(c.email).replace(/;\s*/g, '; ')) : '<span class="falta">sem e-mail</span>'}</td>
+      <td>${esc([c.cidade, c.uf].filter(Boolean).join('/'))}</td>
+      <td>${esc(c.contato || '')}</td><td>${esc(c.vendedor || '')}</td></tr>`).join('');
+  } catch (e) { corpo.innerHTML = `<tr><td colspan="7" class="vazio">${esc(e.message)}</td></tr>`; }
+}
+
+function kpis(r) {
+  const itens = [['', 'Clientes', r.total], ['sem_telefone', 'Sem telefone', r.sem_telefone], ['sem_email', 'Sem e-mail', r.sem_email],
+                 ['sem_cnpj', 'Sem CNPJ', r.sem_cnpj], ['corrigidos', 'A atualizar no Athenas', r.corrigidos]];
+  document.getElementById('kpis').innerHTML = itens.map(([f, l, v]) =>
+    `<button class="kpi${estado.filtro === f ? ' on' : ''}" onclick="filtrar('${f}')"><div class="l">${l}</div><div class="v">${v}</div></button>`).join('');
+}
+async function carregarNovos() {
+  try {
+    const j = await api('/api/cadastro/pre-cadastros');
+    const vis = j.pre_cadastros.filter(p => p.status === 'aguardando' || p.divergencias_abertas);
+    document.getElementById('blocoNovos').hidden = !j.pre_cadastros.length;
+    document.getElementById('btnSinc').hidden = !j.pode_sincronizar;
+    document.getElementById('erpInfo').textContent = j.erp && j.erp.carregado_em ? 'ERP lido em ' + hora(j.erp.carregado_em) : 'ERP ainda não lido';
+    document.getElementById('listaNovos').innerHTML = vis.length ? `<table><thead><tr><th>Cliente</th><th>CNPJ/CPF</th><th>Vendedor</th>
+      <th>Desde</th><th>Pedidos</th><th>Situação</th></tr></thead><tbody>${vis.map(p => `<tr ${p.codcli ? `class="lin" onclick="abrir(${p.codcli})"` : ''}>
+      <td><b>${esc(p.dados.fantasia || p.dados.nome || '')}</b>${p.dados.fantasia && p.dados.nome ? `<div class="dim">${esc(p.dados.nome)}</div>` : ''}</td>
+      <td class="mono">${p.documento ? esc(doc(p.documento)) : '<span class="falta">sem documento</span>'}</td>
+      <td>${esc(p.vendedor || '')}</td><td class="dim">${hora(p.criado_em)}</td><td>${p.pedidos}</td>
+      <td>${p.status === 'vinculado' ? `<span class="badge">${p.divergencias_abertas} diferença(s) com o ERP</span>`
+        : `<span class="falta">aguardando cadastro no ERP</span>`}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="dim">Nenhum cliente novo pendente — todos já estão no ERP e sem diferenças.</div>';
+  } catch (e) { /* bloco é complemento: sem ele a tela segue */ }
+}
+async function sincronizar() {
+  const m = document.getElementById('msgSinc'); m.className = 'msg'; m.textContent = 'Verificando…';
+  try {
+    const r = (await api('/api/cadastro/sincronizar', {method: 'POST', body: '{}'})).resumo;
+    m.className = 'msg ok';
+    m.textContent = r.aviso || `${r.vinculados} vinculado(s) · ${r.novos_na_base} novo(s) na base · ${r.pedidos_ligados} pedido(s) ligado(s) · `
+      + `${r.divergencias} diferença(s) · ${r.atualizados_no_erp} correção(ões) que o ERP já tem · ${r.aguardando} aguardando`;
+    carregarNovos(); carregar();
+  } catch (e) { m.className = 'msg erro'; m.textContent = e.message; }
+}
+async function resolver(campo, acao) {
+  try {
+    await api(`/api/cadastro/clientes/${estado.atual.codcli}/divergencia`, {method: 'POST', body: JSON.stringify({campo, acao})});
+    abrir(estado.atual.codcli); carregarNovos();
+  } catch (e) { const m = document.getElementById('msg'); if (m) { m.className = 'msg erro'; m.textContent = e.message; } }
+}
+
+function filtrar(f) { estado.filtro = estado.filtro === f ? '' : f; carregar(); }
+let tBusca;
+document.getElementById('q').addEventListener('input', e => { clearTimeout(tBusca); tBusca = setTimeout(() => { estado.q = e.target.value.trim(); carregar(); }, 250); });
+
+async function abrir(codcli) {
+  document.getElementById('gav').classList.add('aberta');
+  const g = document.getElementById('gaveta'); g.innerHTML = '<div class="vazio">Carregando…</div>';
+  try { estado.atual = await api('/api/cadastro/clientes/' + codcli); desenhar(); }
+  catch (e) { g.innerHTML = `<div class="msg erro">${esc(e.message)}</div>`; }
+}
+function fechar() { document.getElementById('gav').classList.remove('aberta'); estado.atual = null; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });
+
+function desenhar(msg, tipo) {
+  const j = estado.atual, k = j.cadastro, ed = j.pode_editar;
+  const campos = CAMPOS.map(([c, rot, cls]) => {
+    const corr = k.corrigidos.includes(c), v = k[c] || '';
+    const erp = corr ? `<div class="erp">No ERP: ${esc(k.erp[c] || '(vazio)')} · <a onclick="desfazer('${c}')">voltar ao ERP</a></div>` : '';
+    const inp = c === 'observacao' ? `<textarea name="${c}" ${ed ? '' : 'readonly'}>${esc(v)}</textarea>`
+      : `<input name="${c}" value="${esc(v)}" ${ed ? '' : 'readonly'} ${c === 'uf' ? 'maxlength="2"' : ''}>`;
+    return `<div class="${cls || ''}${corr ? ' corr' : ''}"><label>${rot}${corr ? ' · a atualizar no Athenas' : ''}</label>${inp}${erp}</div>`;
+  }).join('');
+  const hist = [...(j.historico || []).map(h => ({q: h.quando, html: `<div class="ev"><span class="dim">${hora(h.quando)}</span> · <b>${esc(h.rotulo)}</b>:
+      ${esc(h.antes || '(vazio)')} → ${esc(h.depois || '(vazio)')}${h.usuario ? ' <span class="dim">— ' + esc(h.usuario) + '</span>' : ''}</div>`})),
+    ...(j.vendedor_hist || []).map(h => ({q: h.quando, html: `<div class="ev"><span class="dim">${hora(h.quando)}</span> · <b>Vendedor</b>:
+      ${esc(h.antes || '(nenhum)')} → ${esc(h.depois || '')}${h.usuario ? ' <span class="dim">— ' + esc(h.usuario) + '</span>' : ''}${h.motivo ? ' <span class="dim">(' + esc(h.motivo) + ')</span>' : ''}</div>`}))]
+    .sort((a, b) => String(b.q).localeCompare(String(a.q))).map(x => x.html).join('');
+  const v = j.vendedor || {};
+  const blocoVend = `<div class="bloco"><h4>Vendedor (dono da carteira)</h4>
+    <div><b>${esc(v.nome || '—')}</b>${v.troca ? ` <span class="dim">· trocado aqui em ${hora(v.troca.em)}${v.troca.usuario ? ' por ' + esc(v.troca.usuario) : ''}${v.troca.antes_nome ? ' · na planilha: ' + esc(v.troca.antes_nome) : ''}</span>` : ''}</div>
+    ${j.pode_trocar_vendedor ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center">
+        <select id="novoVend">${(j.vendedores || []).map(o => `<option value="${o.codusur}" ${o.codusur === v.codusur ? 'selected' : ''}>${esc(o.nome)}</option>`).join('')}</select>
+        <input id="motivoVend" placeholder="Motivo (opcional)" style="flex:1;min-width:180px">
+        <button class="btn pri" onclick="trocarVendedor()">Trocar vendedor</button></div>
+      <div class="dim" style="margin-top:6px">Vale na hora no app e nas análises${j.regua === 'carteira' ? ' — e todo o histórico de compras do cliente vai junto para o novo vendedor' : ''}.
+        Atualize também a aba "Clientes por Vendedor" da planilha: quando ela tiver o mesmo vendedor, a troca daqui deixa de ser necessária.</div>` : ''}
+    <div class="msg" id="msgVend"></div></div>`;
+  document.getElementById('gaveta').innerHTML = `
+    <button class="btn-sm fechar" onclick="fechar()">Fechar</button>
+    <h3>${esc(j.cliente)}</h3><div class="dim">cód. ${j.codcli}${k.corrigido_em ? ' · corrigido em ' + hora(k.corrigido_em) + (k.corrigido_por ? ' por ' + esc(k.corrigido_por) : '') : ''}</div>
+    ${divergencias(j.pre_cadastro, ed)}
+    ${blocoVend}
+    <div class="bloco"><h4>Cadastro</h4><form id="fcad" class="grade">${campos}</form>
+      ${ed ? `<div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap">
+        <button class="btn pri" onclick="salvar()">Salvar</button>
+        <button class="btn" onclick="receita()" title="Preenche os campos vazios com os dados públicos da Receita">Completar pela Receita</button></div>` : ''}
+      <div class="msg ${tipo || ''}" id="msg">${esc(msg || '')}</div></div>
+    <div class="bloco"><h4>Histórico de alterações</h4>${hist || '<span class="dim">Nenhuma alteração feita na plataforma.</span>'}</div>`;
+}
+
+async function trocarVendedor() {
+  const sel = document.getElementById('novoVend'), m = document.getElementById('msgVend');
+  const j = estado.atual, cu = Number(sel.value), nome = sel.options[sel.selectedIndex].text;
+  if (cu === (j.vendedor || {}).codusur) { m.className = 'msg erro'; m.textContent = 'Esse já é o vendedor deste cliente.'; return; }
+  if (!confirm(`Trocar o vendedor de ${j.cliente} para ${nome}?`)) return;
+  try {
+    await api('/api/cadastro/clientes/' + j.codcli + '/vendedor', {method: 'POST',
+      body: JSON.stringify({codusur: cu, motivo: document.getElementById('motivoVend').value})});
+    estado.atual = await api('/api/cadastro/clientes/' + j.codcli);
+    desenhar();
+    const m2 = document.getElementById('msgVend'); m2.className = 'msg ok'; m2.textContent = `Vendedor trocado para ${nome}.`;
+    carregar();
+  } catch (e) { m.className = 'msg erro'; m.textContent = e.message; }
+}
+
+function divergencias(pre, ed) {
+  const abertas = (pre && pre.divergencias || []).filter(d => !d.resolvido);
+  if (!abertas.length) return '';
+  return `<div class="bloco" style="border-color:#a78bfa"><h4>Diferenças entre o que o vendedor mandou e o ERP</h4>
+    <div class="dim" style="margin-bottom:8px">Cliente cadastrado no ERP em ${hora(pre.vinculado_em)} a partir do app (${esc(pre.vendedor || '')}).
+      Vale o ERP, a não ser que você escolha o do vendedor (aí vira correção a atualizar no Athenas).</div>
+    ${abertas.map(d => `<div class="ev"><b>${esc(d.rotulo)}</b> — vendedor: <b>${esc(d.vendedor)}</b> · ERP: <b>${esc(d.erp || '(vazio)')}</b>
+      ${ed ? `<div style="margin-top:4px;display:flex;gap:6px"><button class="btn-sm" onclick="resolver('${d.campo}', 'manter_erp')">Fica o ERP</button>
+        <button class="btn-sm" onclick="resolver('${d.campo}', 'usar_vendedor')">Usar o do vendedor</button></div>` : ''}</div>`).join('')}</div>`;
+}
+
+function valores() {
+  const f = document.getElementById('fcad'), out = {};
+  CAMPOS.forEach(([c]) => { out[c] = f[c].value; });
+  return out;
+}
+async function gravar(campos, okMsg) {
+  const m = document.getElementById('msg'); m.className = 'msg'; m.textContent = 'Salvando…';
+  try {
+    const j = await api('/api/cadastro/clientes/' + estado.atual.codcli, {method: 'POST', body: JSON.stringify({campos})});
+    estado.atual = j;
+    desenhar(j.mudou && j.mudou.length ? okMsg || `Salvo (${j.mudou.length} campo(s)).` : 'Nada mudou.', 'ok');
+    carregar();
+  } catch (e) { m.className = 'msg erro'; m.textContent = e.message; }
+}
+function salvar() { gravar(valores()); }
+function desfazer(campo) { gravar({[campo]: estado.atual.cadastro.erp[campo] || ''}, 'Voltou ao valor do ERP.'); }
+
+async function receita() {
+  const f = document.getElementById('fcad'), m = document.getElementById('msg');
+  const d = String(f.cnpj.value || '').replace(/\D/g, '');
+  if (d.length !== 14) { m.className = 'msg erro'; m.textContent = 'Informe um CNPJ de 14 números (CPF não é consultado).'; return; }
+  m.className = 'msg'; m.textContent = 'Consultando a Receita…';
+  try {
+    const j = await api('/api/vendas/cnpj/' + d), k = j.dados || {};
+    const mapa = {razao_social: k.razao_social, fantasia: k.fantasia, telefone: k.telefone, email: k.email,
+                  endereco: k.endereco, bairro: k.bairro, cep: k.cep, cidade: k.cidade, uf: k.uf};
+    let n = 0;
+    for (const [c, v] of Object.entries(mapa)) if (v && !f[c].value.trim()) { f[c].value = v; n++; }
+    m.className = 'msg ok';
+    m.textContent = (n ? `${n} campo(s) vazio(s) preenchido(s) — confira e clique em Salvar.` : 'Nada a completar: os campos já estão preenchidos.')
+      + (k.situacao && k.situacao.toUpperCase() !== 'ATIVA' ? ` Atenção: situação na Receita = ${k.situacao}.` : '');
+  } catch (e) { m.className = 'msg erro'; m.textContent = e.message; }
+}
+
+carregar(); carregarNovos();
+const cc = new URLSearchParams(location.search).get('cliente'); if (cc) abrir(Number(cc));
+</script>
+</body>
+</html>

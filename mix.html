@@ -109,9 +109,9 @@
       <input list="lista_deptos" id="filt_depto" placeholder="Todos · digite pra filtrar" onchange="aplicar()">
       <datalist id="lista_deptos"></datalist>
     </div>
-    <div class="ff">
+    <div class="ff so-fornecedor">
       <label>Fornecedor</label>
-      <input list="lista_fornec" id="filt_fornec" placeholder="Todos · digite pra filtrar" onchange="aplicar()">
+      <input list="lista_fornec" id="filt_fornec" placeholder="Todos · digite pra filtrar" autocomplete="off" onchange="aplicar()">
       <datalist id="lista_fornec"></datalist>
     </div>
     <div class="ff">
@@ -269,7 +269,7 @@ async function renderDrill() {
         return;
       }
       body.innerHTML = `
-        <div style="font-size:0.72rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:10px;">${rows.length} fornecedores que o cliente parou de comprar (por lucro)</div>
+        <div style="font-size:0.72rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:10px;">${rows.length} fornecedores que o cliente parou de comprar (pelo valor)</div>
         ${rows.map((r, i) => `
           <div style="display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">
             <div>
@@ -293,7 +293,7 @@ async function renderDrill() {
         return;
       }
       body.innerHTML = `
-        <div style="font-size:0.72rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:10px;">Top ${rows.length} departamentos perdidos (por lucro)</div>
+        <div style="font-size:0.72rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:10px;">Top ${rows.length} departamentos perdidos (pelo valor)</div>
         ${rows.map((r, i) => `
           <div style="display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);">
             <div>

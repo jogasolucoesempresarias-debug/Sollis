@@ -1,72 +1,344 @@
 # Sollis — plataforma comercial
 
-Plataforma web de gestão comercial, força de vendas e CRM da Sollis, complementar ao ERP Athenas.
-Feita pela JOGA Soluções Empresariais.
+Plataforma web de gestão comercial, força de vendas e CRM da Sollis, complementar ao ERP **Athenas**.
+O Athenas continua emitindo as notas fiscais. A plataforma organiza a carteira, diz a cada vendedor
+quem atender, recebe o pedido do celular, leva o pedido até o faturamento e mostra à diretoria o
+comercial das duas empresas, por vendedor, cliente e produto.
 
-## Origem
+Desenvolvida pela JOGA Soluções Empresariais. Marca na tela: **JOGA Analytics** (web) e **JOGA Vendas** (app).
 
-Começou em 12/11/2026 como cópia do app Comercial do JOGA Analytics (repositório `multpelhtlm`,
-commit `18067d9`). Na cópia ficaram só o Comercial e o que ele usa. Saíram:
+> **Repositório público.** Nunca commitar `.env`, senha, token, planilha ou qualquer dado real de
+> cliente, nem em teste, fixture ou print. Dado real vive só nos bancos do servidor e na pasta de dados
+> da implantação (fora do repositório). Antes de cada push: varrer o diff atrás de nome, CNPJ, e-mail e valor.
 
-- o módulo Compras / Gestão de Estoque;
-- Metas e Performance;
-- o agente de IA;
-- a base de demonstração da Multpel e a documentação dela.
+---
 
-A lógica pura (`rfm.py`, `recuperacao.py`, `plano_cliente.py`, `curva_abc.py`, `cohort.py`,
-`positivacao.py`, `cobertura.py`, `evolucao_carteira.py`, `potencial.py`,
-`performance_comercial.py`) ficou **sem alteração**. Assim, uma correção feita num repositório
-pode ser copiada para o outro.
+## Sumário
 
-## Telas
+1. [Estado atual](#1-estado-atual)
+2. [Telas](#2-telas)
+3. [App do vendedor](#3-app-do-vendedor)
+4. [Ciclo do pedido](#4-ciclo-do-pedido)
+5. [Cliente novo: plataforma ↔ ERP](#5-cliente-novo-plataforma--erp)
+6. [Preços, condições e registro de alterações](#6-preços-condições-e-registro-de-alterações)
+7. [Arquitetura](#7-arquitetura)
+8. [Dados](#8-dados)
+9. [Cargas](#9-cargas)
+10. [Perfis de acesso](#10-perfis-de-acesso)
+11. [Rodar local](#11-rodar-local)
+12. [Variáveis de ambiente](#12-variáveis-de-ambiente)
+13. [Testes](#13-testes)
+14. [Deploy](#14-deploy)
+15. [Herança do JOGA Analytics](#15-herança-do-joga-analytics)
+16. [Próximos passos](#16-próximos-passos)
 
-| Tela | Rota |
+---
+
+## 1. Estado atual
+
+Pronto e testado em ambiente local (dezembro/2026), ainda **não publicado** no servidor:
+
+- análises comerciais lendo a planilha de controle de vendas da Sollis (histórico) e o cadastro do Athenas;
+- carga do Athenas a partir de uma **cópia** do banco Firebird (notas, itens, clientes, produtos), com
+  vínculo aos códigos da plataforma e sincronia do cliente novo;
+- app do vendedor (PWA) com pedido, fila sem sinal, edição/cancelamento e cadastro pelo CNPJ;
+- fila do faturamento com o ciclo completo do pedido;
+- cadastro de clientes editável, preços e condições comerciais editáveis, tudo com registro;
+- metas por produto.
+
+Sem integração de **escrita** no Athenas: a nota e o cadastro continuam sendo lançados lá à mão; a
+plataforma garante que nada seja redigitado e que tudo se ligue sozinho na leitura seguinte.
+
+## 2. Telas
+
+| Tela | Rota | Para que serve |
+|---|---|---|
+| Dashboard | `/` | Venda, clientes positivados, ticket, mix, série de 12 meses, ano contra ano, maiores departamentos, vendedores e clientes |
+| Carteira | `/carteira` | Carteira por RFM, ficha do cliente, **quem atender hoje** (pelo ciclo de recompra) e plano por cliente (CRM leve) |
+| Metas | `/metas` | Meta em quantidade por produto: realizado, % atingido, projeção por dias úteis, falta por dia; empresa e por vendedor. Dupla não tem meta: a venda da carteira compartilhada conta para quem tirou o pedido no app (NF do pedido faturado); sem pedido do app, fica na dupla |
+| Faturamento | `/faturamento` | Fila dos pedidos do app: faturar (total/parcial), cancelar, cadastro do cliente novo para o ERP, histórico |
+| Cadastros | `/cadastros` | Cadastro de clientes (ERP + correções), clientes novos do app × ERP, divergências, "a atualizar no Athenas" |
+| Vendedores | `/vendedores` | Ranking e indicadores; cockpit individual em `/vendedor/<cod>` |
+| Categorias | `/categorias` | Venda por departamento, com os clientes de cada um |
+| Curva ABC | `/abc` | ABC de produtos e clientes |
+| Mix | `/mix` | Clientes que deixaram de comprar uma categoria |
+| Radar | `/radar` | Produto × cliente: quem compra, quem parou |
+| Tendências | `/tendencias` | Cohort de clientes por mês de aquisição |
+| Gerencial | `/gerencial` | Cobertura da carteira por vendedor |
+| Recuperação | `/recuperacao` | Carteira em risco × recuperada |
+| Evolução | `/evolucao` | Evolução mensal da carteira, antes × depois do uso |
+| Preços e condições | `/admin/comercial` | **Só admin.** Preços de todos os produtos, condições de pagamento, regras comerciais e registro |
+| Administração | `/admin` | Usuários, perfis, relatórios por e-mail |
+| Uso | `/uso` | Quem está usando (fora do menu, só admin) |
+
+Base **sem custo** (`SEM_CUSTO=1`): lucro e margem não aparecem em lugar nenhum (colunas, cartões,
+séries de gráfico, textos) — sem custo confiável eles seriam iguais à venda. Ranking por venda.
+
+## 3. App do vendedor
+
+App instalável no celular (`/vendas/`, PWA, nome em `APP_VENDAS_NOME`), com a paleta da plataforma
+(tokens de `static/tema.css`). Funciona sem sinal (casca no service worker, dados no aparelho, fila de envio).
+Pedido enviado sem sinal fica na fila do aparelho: bolinha com a quantidade na aba Pedidos (vermelha se
+o servidor recusou algum), faixa na tela Hoje e aviso "✓ Pedido de … enviado" quando sobe (tenta ao voltar
+o sinal e a cada minuto).
+
+**Ligar / WhatsApp** (`cadastro.contato`): telefones limpos no servidor. Tira 55, zero e código de
+operadora; celular antigo de 10 dígitos ganha o 9; número sem DDD pega o DDD de outro telefone do
+cliente. WhatsApp = campo WhatsApp do cadastro (pode ser fixo, WhatsApp Business); sem ele, o primeiro
+celular. Telefone fixo não vira WhatsApp: o botão vira "Cadastrar WhatsApp" (abre o cadastro).
+
+- **Hoje:** quem atender (no ponto de compra), retornos agendados, pedidos em andamento, vendido no mês.
+- **Clientes:** busca por nome, CNPJ, telefone ou cidade.
+- **Ficha:** ritmo de compra, cadastro do ERP (ligar, WhatsApp, e-mail, endereço), **no ponto de repor**,
+  o que costuma comprar, o que parou; "Editar cadastro".
+- **Pedido:** busca de produto, sugeridos (no ponto primeiro, com a última quantidade), varejo × atacado,
+  preço editável (desconto sobre a tabela em destaque), condição de pagamento com desconto, IPI, aviso de
+  desconto acima do limite e de pedido mínimo, rascunho automático.
+- **Cliente novo:** digita o CNPJ e o cadastro vem da Receita (BrasilAPI, ReceitaWS de reserva — só CNPJ,
+  nunca CPF); avisa se já é cliente ou se já tem pré-cadastro em aberto.
+
+**Ritmo e sugestão** (`rfm.py`, `pedido.py`): notas a até 3 dias uma da outra contam como uma reposição;
+ritmo do produto = mediana do último ano (mínimo 3 reposições, senão "esporádico"); situação pela mesma
+régua da Carteira (dias ÷ ritmo: <1 no prazo · 1–2 no ponto · 2–3 atrasado · ≥3 parou). Produto já
+pedido no app não volta a ser sugerido; cliente com pedido em aberto sai do "atender hoje".
+
+**PDF do pedido** (`pdf_pedido.py`): logo e dados da empresa que fatura (razão social, CNPJ, endereço,
+contatos), cliente com documento/endereço/contato (cadastro final, ou o pré-cadastro do cliente novo),
+condições, itens, totais, observação e aceite; "sem valor fiscal" no rodapé. No celular o botão
+**compartilha** (WhatsApp etc.); no computador **baixa** o arquivo. Os dados e o logo de cada empresa vêm
+de `marca/empresas.json` + imagem (pasta **fora do git**, `MARCA_DIR`); sem ela o PDF sai só com o nome.
+
+**O preço é sempre recalculado no servidor** (`pedido.calcular`). O vendedor só vê e só pede para a
+própria carteira. O `uuid` do pedido impede duplicar no reenvio da fila.
+
+## 4. Ciclo do pedido
+
+| Situação | Vendedor (app) | Faturamento (web) |
+|---|---|---|
+| A faturar | edita, cancela (motivo) | inicia o faturamento, fatura, cancela |
+| Em faturamento | só **pede alteração** | fatura ou devolve para a fila |
+| Faturado parcial | pede alteração | **fatura o restante** (nova NF, soma às anteriores) ou cancela o faturamento |
+| Faturado | pede alteração | **cancela o faturamento** (NF cancelada, motivo obrigatório): volta para A faturar |
+| Cancelado | consulta | reativa |
+
+- Toda ação vira evento no histórico (`pedido_evento`); o pedido de alteração fica marcado na fila até
+  ser resolvido.
+- **Concorrência:** toda ação do faturamento leva a versão do pedido aberto (`atualizado_em`). Se o pedido
+  mudou depois, o servidor recusa (409) e a tela recarrega com aviso; a gaveta confere a cada 20 s.
+- A fila **sugere a nota do Athenas** do mesmo cliente emitida a partir do dia do pedido.
+
+## 5. Cliente novo: plataforma ↔ ERP
+
+`sincronia_clientes.py` — chave **CNPJ/CPF**:
+
+1. Pedido de cliente novo cria um **pré-cadastro** (um por documento em aberto).
+2. A gaveta do faturamento mostra os dados prontos para copiar no cadastro do Athenas.
+3. Na carga do Athenas (e no botão "Verificar no ERP agora", em Cadastros), achou o documento no ERP:
+   o cliente entra na base com código fixo (`codigo_map` `doc:<documento>`, `cliente_extra` sobrevive à
+   recarga da planilha), o vendedor do pré-cadastro vira dono na carteira e os pedidos se ligam a ele.
+4. **Divergências** vendedor × ERP ficam para decisão ("fica o ERP" / "usar o do vendedor").
+5. Correção feita na plataforma vira item **"a atualizar no Athenas"**; quando o ERP fica igual, sai sozinha.
+
+O cadastro editável (`cadastro.py`) guarda as correções **por cima** do ERP (`cliente_cadastro`), com
+histórico por campo (`cliente_cadastro_hist`); a carga noturna não apaga correção.
+
+## 6. Preços, condições e registro de alterações
+
+`comercial_admin.py`, tela `/admin/comercial` (só admin):
+
+- **Preços:** todos os produtos (tabela + cadastro de vendas): varejo, atacado, IPI, meta, grupo,
+  situação; inclusão de produto fora da tabela. O app passa a usar na hora.
+- **Condições de pagamento:** cadastráveis, cada uma com desconto próprio (o "à vista" é uma delas).
+- **Regras:** atacado (quantidade mínima, unidade, % de referência), desconto máximo do vendedor
+  (acima, o pedido chega marcado na fila) e pedido mínimo.
+- **Registro (`alteracao_log`):** toda alteração com quem, quando, antes → depois e motivo.
+
+## 7. Arquitetura
+
+```
+navegador ── HTML por tela + static/*.js (joga-header.js: cabeçalho, menu, base sem custo)
+   │          vendas/app.html (PWA do vendedor)
+   ▼
+server.py (Flask) ── rotas /api/*, login, RBAC, cache, agendador
+   │   ├── módulos puros: rfm, recuperacao, plano_cliente, curva_abc, cohort, positivacao,
+   │   │   cobertura, evolucao_carteira, potencial, performance_comercial, metas
+   │   ├── pedido.py (cálculo + ciclo), cadastro.py, comercial_admin.py, sincronia_clientes.py
+   │   └── provider_sql.py ── lê o banco ANALÍTICO
+   ├── Postgres do APP (DB_*) ── usuários, pedidos, cadastro corrigido, preços, condições, registros
+   ├── Postgres ANALÍTICO (ANALYTICS_DB_*) ── vendas, clientes, produtos, tabelas athenas_*
+   └── Redis ── cache (sem ele funciona, mais devagar)
+carga/ ── planilha_vendas.py, tabela_precos.py, athenas.py (fora do processo web)
+```
+
+## 8. Dados
+
+**Banco analítico** (formato Winthor, `_seed_demo/schema.sql`): `faturamento_vendas` (uma linha por
+item de nota), `pcclient`, `pcusuari`, `pcprodut`, `pcdepto`… Regras: `codoper='S'` é venda; nota
+cancelada fica fora; use `numtransvenda` nos joins, não `numnota`. "Hoje" = última `dtsaida`
+(`ANALYTICS_HOJE` força uma data).
+
+**Tabelas do Athenas** (gravadas por `carga/athenas.py`): `athenas_nota` (venda sim/não pela régua de
+tipos de movimento), `athenas_item`, `athenas_cliente`, `athenas_produto`, `athenas_carga`; mais
+`cliente_extra` e `codigo_map` (códigos estáveis).
+
+**Banco do app:** `pedido`, `pedido_item`, `pedido_evento`, `preco_tabela`, `cliente_cadastro(_hist)`,
+`cliente_pre_cadastro`, `condicao_comercial`, `parametro_comercial`, `alteracao_log`, além das
+tabelas herdadas (`multpel_users`, `multpel_log`, `multpel_config`…). Todas criadas pelo próprio app
+(`CREATE TABLE IF NOT EXISTS`) ou pelo `init_db.py`.
+
+## 9. Cargas
+
+Arquivos de dado e regras ficam **fora do repositório**.
+
+| Carga | Comando | O que faz |
+|---|---|---|
+| Planilha de vendas | `python -I -X utf8 carga/planilha_vendas.py <planilha.xlsx> <de_para.json> [--aplicar]` | Regrava a base de vendas; linha sem vendedor vai para o dono do cliente (ou `vendedor_sem_dono` das regras) |
+
+Regras do vendedor no `de_para.json` (fora do git):
+- `vendedor`: apelidos, resolvidos em cadeia e por parte do nome da dupla, por exemplo `{"fulano": "Beltrano"}` quando
+  o Beltrano assume a carteira do Fulano. Uma dupla "Fulano/Ciclano" vira "Beltrano/Ciclano".
+- `regua_vendedor`: `"carteira"` faz toda venda do cliente ir para o **dono atual** (aba "Clientes por
+  Vendedor"; cliente fora da aba fica com quem mais vendeu para ele); `"linha"` usa o vendedor de cada linha.
+  Com a planilha calculando o vendedor por PROCV na aba (dono da carteira), use `"carteira"`: assim o
+  histórico anterior fica na mesma régua e a comparação por vendedor entre anos vale.
+- `unidade_produto`: unidade forçada por produto quando a planilha lança errado, por exemplo `{"nome do produto": "un"}`.
+- **Dupla** ("A/B" na aba): carteira compartilhada. Os dois vendedores veem os clientes no app (marcados
+  "compartilhado com…"), cada um tira pedido em nome próprio, e nas análises a dupla é uma linha própria
+  (sem contar a venda duas vezes).
+| Tabela de preços | `python -I -X utf8 carga/tabela_precos.py <precos.json> [--aplicar]` | Carga da `preco_tabela` pelo mesmo caminho da tela (só o que mudou, com registro "Carga da tabela de preços"); código local de produto sem venda é estável; não desativa nada |
+| Athenas — exportar | `python -I -X utf8 carga/athenas.py exportar <copia.fdb> <empresa> <pasta>` | Lê a **cópia** do banco com o isql do Firebird 5 (contêiner) |
+| Athenas — carregar | `python -I -X utf8 carga/athenas.py carregar <pasta> <regras.json> [--aplicar]` | Grava `athenas_*`, preenche cidade/UF/telefone dos clientes e roda a sincronia do cliente novo |
+
+Sem `--aplicar` cada carga só mostra o relatório. A cópia do banco (de madrugada, com checagem de que
+o arquivo não mudou durante a cópia e `gfix`) é feita fora daqui.
+
+### Filtro de empresa (Sollis × Active)
+
+Seletor **Empresa: Ambas · Sollis · Active** no cabeçalho de todas as telas de análise (aparece quando a
+tabela `empresa` da base tem mais de uma). A escolha fica no cookie `empresa` e vale para toda consulta
+de leitura, inclusive exportações.
+
+- **Como filtra:** a conexão analítica abre com `search_path = empresa_<n>, public`. Em `empresa_<n>`
+  ficam **views** de `faturamento_vendas` e das devoluções (por `codfilial`) e de `pcclient` (cliente
+  que comprou daquela empresa; cliente sem compra aparece nas duas). Nenhuma consulta precisou mudar.
+  As views são recriadas uma vez por processo (`provider_sql.garantir_views_empresa`). **O usuário do
+  banco analítico precisa poder criar schema** (ou crie `empresa_1`/`empresa_2` antes).
+- **Cache:** a chave do Redis ganha `emp<n>:` (`_cache_ns`).
+- **Não vale** no app do vendedor (cabeçalho `X-App: vendas`), nas telas de operação (Faturamento,
+  Cadastros, Admin, Preços) nem em gravações (só GET).
+- Conferido: em cada tela, Sollis + Active = Ambas. Cliente que compra das duas conta nas duas.
+
+### Troca de vendedor (dono da carteira)
+
+Na tela **Cadastros**, o **admin** troca o vendedor de um cliente (`carteira_dono.py`). A troca fica no banco
+do app (`cliente_vendedor` + `cliente_vendedor_hist`) e vale na hora: `pcclient.codusur1` e, com a régua
+"carteira" (`carga_parametro.regua_vendedor`), todas as vendas do cliente. As cargas reaplicam a troca; só a
+carga da **planilha** a derruba, quando a aba "Clientes por Vendedor" já tiver o mesmo vendedor. O cache de
+dados ganha uma nova geração (`multpel:cache:geracao`), para um cálculo em andamento não regravar o dado velho.
+
+### Registro (quem mexeu em quê)
+
+Página **Registro** (`/registro`, só admin), que junta numa lista só:
+- preços, condições e regras (`alteracao_log`);
+- usuários, campo a campo: criação, edição, senha redefinida (sem o valor), desativação e desbloqueio;
+- cadastro dos clientes (`cliente_cadastro_hist`) e vendedor do cliente (`cliente_vendedor_hist`);
+- eventos dos pedidos (`pedido_evento`) e contatos/retornos registrados (`cliente_plano`);
+- **Ações no sistema** (`registro_acao`): toda gravação (POST/PUT/PATCH/DELETE), inclusive do app do vendedor,
+  com quem, quando, rota, resultado e o que foi enviado. Senha, token e afins aparecem como `***`;
+- **Acessos**: entradas no sistema e tentativas erradas.
+
+Filtros por área, período e texto, mais exportação CSV.
+
+## 10. Perfis de acesso
+
+| Perfil | Vê / faz |
 |---|---|
-| Dashboard | `/` |
-| Carteira (com próximo pedido e plano por cliente) | `/carteira` |
-| Vendedores e cockpit do vendedor | `/vendedores`, `/vendedor/<cod>` |
-| Categorias, Curva ABC, Mix, Radar | `/categorias`, `/abc`, `/mix`, `/radar` |
-| Tendências (cohort) | `/tendencias` |
-| Gerencial (cobertura da carteira) | `/gerencial` |
-| Recuperação | `/recuperacao` |
-| Evolução da carteira | `/evolucao` |
-| Administração e uso | `/admin`, `/uso` |
+| `admin` | Tudo, mais Administração, Uso e **Preços e condições** |
+| `supervisor` | Os times dele; opera a fila do faturamento e edita cadastros |
+| `vendedor` | Só a própria carteira (app); edita/cancela o próprio pedido enquanto A faturar |
+| `viewer` | Leitura da empresa inteira |
 
-## Dados
+O escopo é aplicado no servidor em todas as consultas. A tela só esconde o que o servidor já filtrou.
 
-O app lê um banco Postgres **analítico** no formato das tabelas do Winthor (`faturamento_vendas`,
-`pcclient`, `pcprodut`, `pcusuari`…). O formato está em `_seed_demo/schema.sql`. A carga do
-Athenas preenche essas tabelas, e o `provider_sql.py` lê delas.
+## 11. Rodar local
 
-O caminho Power BI (DAX) herdado do Multpel continua no código, **dormente**. Com
-`DATA_SOURCE=postgres`, que é o padrão, nenhuma consulta chega a um Power BI: o `execute_dax`
-recusa. Ele vai saindo rota a rota, conforme cada tela for adaptada ao Athenas.
+Requisitos: Python 3.13, Postgres e, de preferência, Redis.
 
-## Rodar local
-
-```
-cp .env.example .env            # preencher DB_* e ANALYTICS_DB_NAME
-python -X utf8 init_db.py       # cria as tabelas do app e o admin
-python -X utf8 server.py        # http://localhost:5000
+```bash
+python -m venv .venv && .venv/Scripts/activate      # Linux/Mac: source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env                                # preencher DB_* e ANALYTICS_DB_NAME
+python -X utf8 init_db.py                           # tabelas do app e o admin
+python -X utf8 server.py                            # http://localhost:5000
 ```
 
-Sem uma carga do Athenas, aponte `ANALYTICS_DB_NAME` para uma base sintética no mesmo formato.
-**Nunca use dado real de cliente neste repositório: ele é público.**
+- No Windows sem Redis, cada operação de cache espera ~2 s pela conexão recusada: suba um Redis ou um
+  `fakeredis.TcpFakeServer` e aponte `REDIS_PORT`.
+- Em desenvolvimento, `CRON_HABILITADO=false` (com `true` os relatórios saem por e-mail de verdade).
 
-## Testes
+## 12. Variáveis de ambiente
 
-```
+| Variável | Padrão | Uso |
+|---|---|---|
+| `SECRET_KEY` | — | **Obrigatória em produção.** Assina a sessão |
+| `FLASK_ENV` | — | `production` sobe com Waitress |
+| `PORT` | `5000` | Porta HTTP |
+| `DATA_SOURCE` | `postgres` | Não mudar (seção 15) |
+| `DB_*` | — | Postgres do app |
+| `ANALYTICS_DB_*` | os do `DB_*` | Postgres analítico. **Definir sempre `ANALYTICS_DB_NAME`** |
+| `ANALYTICS_HOJE` | última venda | Data de referência |
+| `REDIS_HOST` `REDIS_PORT` | `localhost` `6379` | Cache |
+| `RESEND_API_KEY` `RESEND_FROM` | — | E-mail |
+| `CRON_HABILITADO` | `false` | Envio automático de relatórios |
+| `APP_VENDAS_NOME` | `JOGA Vendas` | Nome do app do vendedor |
+| `SEM_CUSTO` | `1` | Base sem custo: esconde lucro/margem/R$ por kg |
+| `SEM_FORNECEDOR` | `1` | Fabricante: esconde o filtro e a coluna Fornecedor (repetia o departamento) |
+| `VENDEDORES_TECNICOS` | vazio | Códigos que não são vendedor (lista separada por vírgula) |
+| `ABC_MIN_PRODUTOS` `ABC_MIN_VENDA` | `10` `20000` | Piso de amostra da Curva ABC (abaixo, a tela avisa) |
+| `MARCA_DIR` | `app/marca` | Pasta (fora do git) com `empresas.json` e o logo para o PDF do pedido. No contêiner, montar como volume |
+| `METAS_ESCOPO` | `vendedor` | A meta da tabela é por vendedor (`vendedor`) ou da empresa (`empresa`) |
+
+## 13. Testes
+
+```bash
 python -X utf8 -m pytest -q
 ```
 
-O `tests/conftest.py` fixa o ambiente dos testes (`DATA_SOURCE=powerbi`, `MODULOS=comercial`).
-A maior parte da suíte exercita a lógica pelo DAX simulado (`mock_dax`), e os testes do modo
-Postgres ligam esse modo explicitamente. Os testes usam um Postgres real para os usuários
-temporários: o do `.env`.
+- O `tests/conftest.py` fixa o ambiente antes de importar o app (`DATA_SOURCE`, base sintética
+  `joga_demo`, `SEM_CUSTO=0`, `VENDEDORES_TECNICOS`, piso da ABC de distribuidor) — a base sintética
+  veio da origem e **tem** custo.
+- Os testes usam o Postgres do app do `.env` para criar e apagar dados temporários; o teste da sincronia
+  cria e apaga um banco analítico próprio. **Nunca rode a suíte contra produção.**
+- Testes próprios da Sollis: `test_pedido_calculo`, `test_faturamento_fila`, `test_cadastro`,
+  `test_vendas_cnpj`, `test_comercial_admin`, `test_sincronia_clientes`, além de `test_rfm`.
+- **Falhas herdadas da origem** (falham igual no commit inicial; dependem da data/base sintética):
+  `test_radar_board_export_csv_ordena_e_nomeia`, `test_supervisor_ve_apenas_suas_areas`,
+  `test_mix_abandonado_filtra_dias`, `test_tendencias_cohort_estrutura` e, depois da meia-noite,
+  `test_lista_traz_ultimo_acesso_e_contagens`.
 
-## Próximos passos
+## 14. Deploy
 
-1. Carga do Athenas para o banco analítico: notas, itens do XML, clientes e produtos.
-2. Pedido no celular, com o ciclo A faturar → Faturado.
-3. Conciliação do pedido com a nota fiscal.
-4. Duas empresas como dimensão em filtros, consolidação e permissão.
+- **Imagem:** push na `main` → GitHub Actions publica `ghcr.io/jogasolucoesempresarias-debug/sollis:latest`
+  (`feat/**` → `:teste`). O `Dockerfile` sobe com Waitress na 5000, usuário sem root, healthcheck `/health`.
+- **Stack de produção** (app, Postgres do app, banco analítico, Redis) e **carga noturna do Athenas**
+  (cópia do banco pela VPN, exportar, carregar) ainda vão ser montadas no servidor da JOGA.
+- Depois de mudança de schema, rodar o `init_db.py` no container (idempotente).
+
+## 15. Herança do JOGA Analytics
+
+- **Caminho Power BI (DAX) dormente.** Com `DATA_SOURCE=postgres`, o `execute_dax` recusa qualquer
+  consulta. Sai rota a rota.
+- **Nomes internos** `multpel_*` e prefixo de cache `multpel:` ficam (renomear exige migração).
+- **Áreas e portal:** com uma área só, o login vai direto e o "Portal de entrada" some do menu.
+- A lógica pura (seção 7) segue igual à origem, salvo o ciclo do cliente (`rfm.ciclo_pessoal` junta
+  notas a até 3 dias) e os parâmetros por `.env`.
+
+## 16. Próximos passos
+
+1. **Servidor:** stack de produção + carga noturna do Athenas (cópia do banco de madrugada ou leitura
+   direta com usuário só de leitura no Firebird, se liberado).
+2. **Base das análises:** trocar a planilha pelo Athenas como fonte da venda (mais completo; o vendedor
+   viria da carteira e do pedido do app).
+3. **Filtro Sollis × Active** nas análises.
+4. **Metas:** confirmar com a Sollis se a meta da tabela é por vendedor ou da empresa, e a unidade.
+5. **"Clientes parecidos também levam"** e o Radar pela régua do produto.

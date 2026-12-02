@@ -50,6 +50,7 @@ def test_clientes_proximo_pedido_janelas():
 # ── endpoint /api/carteira/proximo-pedido ──
 def test_endpoint_proximo_pedido_ordena_por_prioridade(client, usuario_admin, clean_redis, monkeypatch):
     monkeypatch.setattr(server, '_carteira_no_escopo', lambda: _carteira())
+    monkeypatch.setattr(server, '_clientes_com_pedido_aberto', lambda: set())  # independe do banco do app
     login_as(client, usuario_admin['email'], usuario_admin['senha'])
     d = client.get('/api/carteira/proximo-pedido?janela=vencidos').get_json()
     assert d['ok']
@@ -69,6 +70,7 @@ def test_endpoint_proximo_pedido_ordena_por_prioridade(client, usuario_admin, cl
 def test_endpoint_proximo_pedido_filtra_vendedor(client, usuario_admin, clean_redis, monkeypatch):
     cart = _carteira() + [_cli(9, ciclo=10, dias_atraso=2, prioridade=50, codusur=999)]
     monkeypatch.setattr(server, '_carteira_no_escopo', lambda: cart)
+    monkeypatch.setattr(server, '_clientes_com_pedido_aberto', lambda: set())  # independe do banco do app
     login_as(client, usuario_admin['email'], usuario_admin['senha'])
     d = client.get('/api/carteira/proximo-pedido?janela=vencidos&vendedor=999').get_json()
     assert d['total'] == 1
@@ -82,6 +84,7 @@ def _pl(rows):
 
 def test_endpoint_produtos_cliente(client, usuario_admin, clean_redis, monkeypatch):
     monkeypatch.setattr(server, '_carteira_no_escopo', lambda: _carteira())
+    monkeypatch.setattr(server, '_clientes_com_pedido_aberto', lambda: set())  # independe do banco do app
     monkeypatch.setattr(server, 'get_token_cached', lambda: 'fake')
     monkeypatch.setattr(server, 'execute_dax', lambda tok, q, dataset_id=None: _pl([
         {'FATURAMENTO_VENDAS[CODPROD]': 10, 'PCPRODUT[DESCRICAO]': 'COPO 200ML', '[Venda]': 5000, '[Qt]': 100},
@@ -97,6 +100,7 @@ def test_endpoint_produtos_cliente(client, usuario_admin, clean_redis, monkeypat
 
 def test_endpoint_produtos_cliente_fora_do_escopo_404(client, usuario_admin, clean_redis, monkeypatch):
     monkeypatch.setattr(server, '_carteira_no_escopo', lambda: _carteira())
+    monkeypatch.setattr(server, '_clientes_com_pedido_aberto', lambda: set())  # independe do banco do app
     login_as(client, usuario_admin['email'], usuario_admin['senha'])
     assert client.get('/api/carteira/cliente/99999/produtos').status_code == 404
 

@@ -26,14 +26,53 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 
 
 # ───────────────────────── conexão analítica ─────────────────────────
-def analytics_conn():
+def _conectar(**extra):
     return _pg.connect(
         host=os.getenv("ANALYTICS_DB_HOST", os.getenv("DB_HOST", "localhost")),
         port=os.getenv("ANALYTICS_DB_PORT", os.getenv("DB_PORT", "5432")),
         dbname=os.getenv("ANALYTICS_DB_NAME", "joga_demo"),
         user=os.getenv("ANALYTICS_DB_USER", os.getenv("DB_USER", "postgres")),
         password=os.getenv("ANALYTICS_DB_PASSWORD", os.getenv("DB_PASSWORD", "")),
+        **extra,
     )
+
+
+# ───────────────────────── filtro de empresa (Sollis × Active) ─────────────────────────
+# O servidor pluga aqui a empresa da requisição (None = as duas). Com empresa, a conexão abre com
+# search_path = empresa_<n>, public: as tabelas de venda e o cadastro de clientes viram VIEWS filtradas
+# por codfilial, e TODA consulta (sem mexer em nenhuma) passa a ver só aquela empresa. O resto
+# (produtos, vendedores, calendário, athenas_*) continua vindo do public.
+EMPRESA_ATUAL = lambda: None  # noqa: E731
+_VIEWS_PRONTAS = set()
+_TABELAS_VENDA = ("faturamento_vendas", "faturamento_devolucao", "faturamento_devolucao_avulsa")
+
+
+def garantir_views_empresa(emp):
+    """(Re)cria o schema empresa_<emp> com as views. Uma vez por processo (pega coluna nova da carga)."""
+    emp = str(int(emp))
+    if emp in _VIEWS_PRONTAS:
+        return
+    sch = f"empresa_{emp}"
+    with _conectar() as c, c.cursor() as cur:
+        cur.execute(f"CREATE SCHEMA IF NOT EXISTS {sch}")
+        for t in _TABELAS_VENDA + ("pcclient",):
+            cur.execute(f"DROP VIEW IF EXISTS {sch}.{t}")
+        for t in _TABELAS_VENDA:
+            cur.execute(f"CREATE VIEW {sch}.{t} AS SELECT * FROM public.{t} WHERE trim(codfilial::text) = %s", (emp,))
+        # cliente da empresa = comprou dela; cliente sem compra nenhuma (novo) aparece nas duas
+        cur.execute(f"""CREATE VIEW {sch}.pcclient AS SELECT p.* FROM public.pcclient p
+                        WHERE EXISTS (SELECT 1 FROM public.faturamento_vendas f
+                                      WHERE f.codcli = p.codcli AND trim(f.codfilial::text) = %s)
+                           OR NOT EXISTS (SELECT 1 FROM public.faturamento_vendas f WHERE f.codcli = p.codcli)""", (emp,))
+    _VIEWS_PRONTAS.add(emp)
+
+
+def analytics_conn():
+    emp = EMPRESA_ATUAL()
+    if emp:
+        garantir_views_empresa(emp)
+        return _conectar(options=f"-c search_path=empresa_{int(emp)},public")
+    return _conectar()
 
 
 # ───────────────────────── medidas em SQL (coluna crua) ─────────────────────────
@@ -65,9 +104,9 @@ def hoje_analitico():
     if env:
         _HOJE_CACHE = date.fromisoformat(env)
         return _HOJE_CACHE
-    with analytics_conn() as c:
+    with _conectar() as c:   # "hoje" é o da base inteira, nunca o de uma empresa só
         cur = c.cursor()
-        cur.execute("SELECT max(dtsaida) FROM faturamento_vendas")
+        cur.execute("SELECT max(dtsaida) FROM public.faturamento_vendas")
         r = cur.fetchone()[0]
     _HOJE_CACHE = r or date.today()
     return _HOJE_CACHE
@@ -114,6 +153,9 @@ def escopo_where(rbac, tab="faturamento_vendas"):
     """Fragmento ' AND ...' de RBAC por VENDA. rbac = {role, codusur, supervisores}."""
     if not rbac or rbac.get("role") in ("admin", "viewer"):
         return ""
+    cus = rbac.get("codusurs")   # vendedor + duplas de que faz parte (carteira compartilhada)
+    if cus:
+        return f" AND {tab}.codusur IN ({','.join(str(int(x)) for x in cus)})"
     cu = rbac.get("codusur")
     if cu is not None:
         return f" AND {tab}.codusur = {int(cu)}"

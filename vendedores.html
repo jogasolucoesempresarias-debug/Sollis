@@ -115,7 +115,7 @@
 
   <div class="charts-grid">
     <div class="chart-card">
-      <h3>Top 10 por Lucro 12m</h3>
+      <h3>Top 10 por Venda 12m</h3>
       <div class="chart-wrap"><canvas id="chartTop10"></canvas></div>
     </div>
     <div class="chart-card">
@@ -311,12 +311,12 @@ function renderTabela(rows) {
 }
 
 function renderTop10(rows) {
-  const top = [...rows].sort((a,b) => (b.lucro||0) - (a.lucro||0)).slice(0, 10);
+  const top = [...rows].sort((a,b) => (b.venda_liq||0) - (a.venda_liq||0)).slice(0, 10);   // base sem custo: por venda
   drawChart('chartTop10', {
     type: 'bar',
     data: {
       labels: top.map(v => v.nome.slice(0, 22) + (v.nome.length > 22 ? '…' : '')),
-      datasets: [{ label: 'Lucro 12m', data: top.map(v => v.lucro), backgroundColor: '#34d399' }]
+      datasets: [{ label: 'Venda 12m', data: top.map(v => v.venda_liq), backgroundColor: '#38bdf8' }]
     },
     options: {
       indexAxis: 'y', responsive: true, maintainAspectRatio: false,

@@ -1,0 +1,411 @@
+"""Carga noturna do ERP Athenas (Firebird) no banco analítico — notas, clientes e produtos.
+
+O banco do Athenas NUNCA é aberto no servidor do cliente: a carga lê uma CÓPIA do arquivo .fdb
+(copiada de madrugada e conferida — ver Sollis/infra/athenas/). O Firebird 5 roda num contêiner
+só para ler a cópia; o usuário do banco é o SYSDBA do próprio contêiner.
+
+    python -I -X utf8 carga/athenas.py exportar <copia.fdb> <empresa> <pasta_saida>
+    python -I -X utf8 carga/athenas.py carregar <pasta_export> <regras.json> [--aplicar]
+
+`exportar` gera notas_<emp>.psv, itens_<emp>.psv, clientes_<emp>.psv e produtos_<emp>.psv.
+`carregar` lê as pastas de todas as empresas listadas nas regras e grava as tabelas athenas_*:
+    athenas_nota      cabeçalho das saídas (venda sim/não pela régua de tipos de movimento)
+    athenas_item      itens das notas de venda
+    athenas_cliente   cadastro de quem comprou (CNPJ, contato, cidade…) + o codcli do app
+    athenas_produto   cadastro dos produtos vendidos + o codprod do app
+    athenas_carga     quando foi a carga e até que data vão os dados
+O vínculo com os códigos do app (que nasceram da planilha) é feito pelas notas em comum: a mesma
+(empresa, número de NF) na planilha e no Athenas diz qual cliente é qual; o CNPJ estende o vínculo de
+uma empresa para a outra. Produto: dentro de cada nota em comum, itens pareados pelo valor.
+
+Regras (arquivo FORA do repositório, é dado do cliente), por exemplo:
+    {"empresas": {"1": {"nome": "Sollis", "tm_venda": [68, 69, 91, 26, 20]},
+                  "2": {"nome": "Active", "tm_venda": [20, 64, 73, 77]}},
+     "desde": "2024-01-01"}
+"""
+import json
+import os
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+APP = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(APP / 'carga'))
+sys.path.insert(0, str(APP))   # sincronia_clientes / cadastro (módulos do app)
+
+# Comando que roda o isql do Firebird 5 sobre a pasta da cópia. Troque por ISQL_CMD se o servidor
+# tiver o isql instalado. {pasta} e {arquivo} são preenchidos aqui.
+ISQL_PADRAO = ('docker run --rm -v "{pasta}:/db" --entrypoint /opt/firebird/bin/isql firebirdsql/firebird:5 '
+               '-user SYSDBA -i /db/{sql} /db/{arquivo}')
+
+
+def _txt(expr):
+    """Campo texto sem separador nem quebra de linha (o export é uma linha por registro, '|')."""
+    return (f"COALESCE(REPLACE(REPLACE(REPLACE(TRIM(CAST({expr} AS VARCHAR(400))), '|', '/'), "
+            f"ASCII_CHAR(10), ' '), ASCII_CHAR(13), ' '), '')")
+
+
+def _linha(campos):
+    return " || '|' || ".join(_txt(c) for c in campos)
+
+
+def sqls(desde):
+    d = desde
+    notas = ["E.IDMASTER", "E.NUMERODOCUMENTOFISCAL", "E.NUMERORPS", "E.DATAMOVIMENTO", "E.CODIGOTIPOMOVIMENTO",
+             "T.NOME", "E.VALORTOTAL", "E.DATACANCELAMENTO", "E.CODIGOPESSOA", "E.CODIGOFILIAL"]
+    itens = ["M.IDMASTER", "M.CODIGOPRODUTO", "M.QUANTIDADE", "M.VALORTOTAL", "M.PRECOUNITARIO"]
+    clientes = ["P.CODIGO", "P.CNPJCPF", "P.NOME", "P.FANTASIA", "P.ENDERECO", "P.BAIRRO", "P.CIDADE", "P.UF", "P.CEP",
+                "P.TELEFONE", "P.CELULAR", "P.TELEFONECELULAR", "P.EMAIL", "P.CONTATOGERAL", "P.CONTATOVENDAS",
+                "P.SITUACAO", "P.DATACADASTRO"]
+    produtos = ["PR.CODIGO", "PR.NOME", "PR.CODIGOUNIDADE", "PR.NCM", "PR.ATIVO", "PR.CODIGOGRUPO", "PR.PESOLIQUIDO"]
+    saidas = f"SELECT IDMASTER FROM TABENTRADASAIDA WHERE TIPO = 'S' AND DATAMOVIMENTO >= '{d}'"
+    cab = "SET HEADING OFF;\n"
+    return {
+        'notas': cab + f"SELECT {_linha(notas)} FROM TABENTRADASAIDA E "
+                       f"LEFT JOIN TABTIPOMOVIMENTO T ON T.CODIGO = E.CODIGOTIPOMOVIMENTO "
+                       f"WHERE E.TIPO = 'S' AND E.DATAMOVIMENTO >= '{d}';\n",
+        'itens': cab + f"SELECT {_linha(itens)} FROM TABMOVPRODUTOS M WHERE M.IDMASTER IN ({saidas});\n",
+        'clientes': cab + f"SELECT {_linha(clientes)} FROM TABPESSOAS P WHERE P.CODIGO IN "
+                          f"(SELECT CODIGOPESSOA FROM TABENTRADASAIDA WHERE TIPO = 'S' AND DATAMOVIMENTO >= '{d}');\n",
+        'produtos': cab + f"SELECT {_linha(produtos)} FROM TABPRODUTOS PR WHERE PR.CODIGO IN "
+                          f"(SELECT CODIGOPRODUTO FROM TABMOVPRODUTOS WHERE IDMASTER IN ({saidas}));\n",
+    }
+
+
+def exportar(fdb, empresa, saida, desde='2024-01-01'):
+    fdb, saida = Path(fdb).resolve(), Path(saida).resolve()
+    saida.mkdir(parents=True, exist_ok=True)
+    cmd_base = os.getenv('ISQL_CMD', ISQL_PADRAO)
+    pasta = str(fdb.parent)
+    for nome, sql in sqls(desde).items():
+        arq_sql = fdb.parent / f'_export_{nome}.sql'
+        arq_sql.write_text(sql, encoding='utf-8')
+        cmd = cmd_base.format(pasta=pasta, sql=arq_sql.name, arquivo=fdb.name)
+        env = dict(os.environ, MSYS_NO_PATHCONV='1')
+        r = subprocess.run(cmd, shell=True, capture_output=True, env=env)
+        arq_sql.unlink(missing_ok=True)
+        texto = r.stdout.decode('cp1252', errors='replace')
+        erros = r.stderr.decode('cp1252', errors='replace').strip()
+        if r.returncode != 0 or 'Statement failed' in texto + erros:
+            raise SystemExit(f'isql falhou em {nome}: {erros or texto[:500]}')
+        linhas = [ln.strip() for ln in texto.splitlines() if '|' in ln]
+        (saida / f'{nome}_{empresa}.psv').write_text('\n'.join(linhas) + '\n', encoding='utf-8')
+        print(f'{nome}_{empresa}: {len(linhas)} registros')
+
+
+# ───────────────────────────── carga ─────────────────────────────
+
+def _dec(v):
+    try:
+        return Decimal(v.replace(',', '.')) if v else Decimal(0)
+    except InvalidOperation:
+        return Decimal(0)
+
+
+def _data(v):
+    try:
+        return date.fromisoformat(v[:10]) if v else None
+    except ValueError:
+        return None
+
+
+def _so_digitos(v):
+    return ''.join(ch for ch in (v or '') if ch.isdigit())
+
+
+def _ler(pasta, nome, emp, ncampos):
+    arq = Path(pasta) / f'{nome}_{emp}.psv'
+    out = []
+    for ln in arq.read_text(encoding='utf-8').splitlines():
+        c = ln.split('|')
+        if len(c) == ncampos:
+            out.append([x.strip() for x in c])
+    return out
+
+
+def ler_exports(pasta, regras):
+    notas, itens, clientes, produtos = [], [], {}, {}
+    for emp_s, cfg in regras['empresas'].items():
+        emp = int(emp_s)
+        tm_venda = {str(t) for t in cfg['tm_venda']}
+        for idm, nf, rps, dmov, tm, tnome, val, canc, codp, fil in _ler(pasta, 'notas', emp, 10):
+            num = nf if nf not in ('', '0') else rps
+            notas.append({'empresa': emp, 'idmaster': idm, 'numero': int(num) if num.isdigit() else None,
+                          'nfse': nf in ('', '0') and bool(rps), 'data': _data(dmov), 'tm': int(tm) if tm.isdigit() else None,
+                          'tipo': tnome, 'venda': tm in tm_venda, 'cancelada': bool(canc), 'valor': _dec(val),
+                          'codpessoa': codp, 'filial': fil})
+        for idm, codprod, qt, val, unit in _ler(pasta, 'itens', emp, 5):
+            itens.append({'empresa': emp, 'idmaster': idm, 'codproduto': codprod, 'qt': _dec(qt), 'valor': _dec(val),
+                          'preco': _dec(unit)})
+        for r in _ler(pasta, 'clientes', emp, 17):
+            (cod, cnpj, nome, fant, end, bairro, cid, uf, cep, fone, cel, cel2, email, cont, contv, sit, dcad) = r
+            clientes[(emp, cod)] = {'empresa': emp, 'codpessoa': cod, 'cnpj': _so_digitos(cnpj), 'nome': nome,
+                                    'fantasia': fant, 'endereco': end, 'bairro': bairro, 'cidade': cid, 'uf': uf[:2],
+                                    'cep': _so_digitos(cep), 'telefone': fone or cel or cel2, 'celular': cel or cel2,
+                                    'email': email, 'contato': cont or contv, 'situacao': sit, 'cadastro': _data(dcad)}
+        for cod, nome, un, ncm, ativo, grupo, peso in _ler(pasta, 'produtos', emp, 7):
+            produtos[(emp, cod)] = {'empresa': emp, 'codproduto': cod, 'nome': nome, 'unidade': un, 'ncm': ncm,
+                                    'ativo': ativo not in ('0', 'N', 'F'), 'grupo': grupo, 'peso': _dec(peso)}
+    return notas, itens, clientes, produtos
+
+
+def _chave_nome(s):
+    import unicodedata
+    s = unicodedata.normalize('NFKD', str(s or '')).encode('ascii', 'ignore').decode().lower()
+    for lixo in (' ltda', ' me', ' eireli', ' s/a', ' s.a', ' epp', ' comercio', ' industria'):
+        s = s.replace(lixo, ' ')
+    return ' '.join(''.join(ch if ch.isalnum() else ' ' for ch in s).split())
+
+
+def vincular(notas, itens, clientes, produtos, cur):
+    """codcli / codprod do app para cada cliente / produto do Athenas, pelas notas em comum."""
+    cur.execute("SELECT codfilial::int, numnota, codcli, codprod, qt, vlvenda FROM faturamento_vendas")
+    pla_cli, pla_itens, pla_valor = {}, defaultdict(list), defaultdict(Decimal)
+    for emp, nn, codcli, codprod, qt, vl in cur.fetchall():
+        pla_cli[(emp, int(nn))] = codcli
+        pla_itens[(emp, int(nn))].append((codprod, Decimal(qt or 0), Decimal(vl or 0)))
+        pla_valor[(emp, int(nn))] += Decimal(vl or 0)
+    cur.execute("SELECT codcli, cliente FROM pcclient")
+    nome_cli = dict(cur.fetchall())
+
+    # voto do cliente: nota com o mesmo número E o mesmo valor vale 1; número igual com valor diferente
+    # (NF digitada errada na planilha) quase não conta — antes, 3 notas com número trocado ligavam o
+    # cadastro de uma empresa ao cliente errado.
+    votos_cli = defaultdict(Counter)
+    itens_nota = defaultdict(list)
+    for it in itens:
+        itens_nota[(it['empresa'], it['idmaster'])].append(it)
+    votos_prod = defaultdict(Counter)
+    for n in notas:
+        k = (n['empresa'], n['numero'])
+        if not n['venda'] or n['numero'] is None or k not in pla_cli:
+            continue
+        vp, va = pla_valor[k], n['valor'] or Decimal(0)
+        bate = abs(vp - va) <= max(Decimal('1'), abs(va) * Decimal('0.02'))
+        votos_cli[(n['empresa'], n['codpessoa'])][pla_cli[k]] += 1.0 if bate else 0.01
+        # itens: pareia pelo valor (o mais próximo ainda livre)
+        livres = list(pla_itens[k])
+        for it in sorted(itens_nota[(n['empresa'], n['idmaster'])], key=lambda x: -x['valor']):
+            if not livres:
+                break
+            j = min(range(len(livres)), key=lambda i: abs(livres[i][2] - it['valor']))
+            if abs(livres[j][2] - it['valor']) <= max(Decimal('0.05'), it['valor'] * Decimal('0.01')):
+                votos_prod[(n['empresa'], it['codproduto'])][livres[j][0]] += 1
+                livres.pop(j)
+
+    def parecido(c, codcli):
+        from difflib import SequenceMatcher
+        alvo = _chave_nome(nome_cli.get(codcli))
+        return max(SequenceMatcher(None, _chave_nome(c.get(x)), alvo).ratio() for x in ('nome', 'fantasia'))
+
+    def escolher(votos, membros):
+        """Mais votos; empate (comum quando só há notas com valor diferente) decide pelo nome parecido."""
+        if not votos:
+            return None
+        return max(votos, key=lambda cc: (round(votos[cc], 6), max(parecido(m, cc) for m in membros)))
+
+    # o mesmo CNPJ é o mesmo cliente nas duas empresas: soma os votos das duas e escolhe uma vez só
+    grupos = defaultdict(list)
+    for k, c in clientes.items():
+        grupos[('cnpj', c['cnpj']) if len(c['cnpj'] or '') >= 11 else ('pessoa', k)].append(k)
+    for chaves in grupos.values():
+        total = Counter()
+        for k in chaves:
+            total.update(votos_cli.get(k, {}))
+        cod = escolher(total, [clientes[k] for k in chaves])
+        for k in chaves:
+            clientes[k]['codcli'] = cod
+    # cliente que nasceu de pré-cadastro do app ganhou código pelo DOCUMENTO (sincronia_clientes):
+    # mantém o mesmo código em toda carga
+    cur.execute("SELECT to_regclass('codigo_map')")
+    if cur.fetchone()[0]:
+        cur.execute("SELECT substr(chave, 5), codigo FROM codigo_map WHERE tipo = 'cliente' AND chave LIKE 'doc:%%'")
+        por_doc = dict(cur.fetchall())
+        for c in clientes.values():
+            if not c['codcli'] and c['cnpj'] in por_doc:
+                c['codcli'] = por_doc[c['cnpj']]
+    # o CNPJ leva o vínculo de uma empresa para a outra
+    por_cnpj = {}
+    for c in clientes.values():
+        if c['codcli'] and len(c['cnpj']) >= 11:
+            por_cnpj.setdefault(c['cnpj'], c['codcli'])
+    for c in clientes.values():
+        if not c['codcli'] and c['cnpj'] in por_cnpj:
+            c['codcli'] = por_cnpj[c['cnpj']]
+    for k, p in produtos.items():
+        p['codprod'] = votos_prod[k].most_common(1)[0][0] if votos_prod.get(k) else None
+    for n in notas:
+        n['codcli'] = (clientes.get((n['empresa'], n['codpessoa'])) or {}).get('codcli')
+
+
+DDL = """
+CREATE TABLE IF NOT EXISTS athenas_nota (
+    empresa SMALLINT, idmaster TEXT, numero BIGINT, nfse BOOLEAN, data DATE, tipo_mov INTEGER, tipo_nome TEXT,
+    venda BOOLEAN, cancelada BOOLEAN, valor NUMERIC(14,2), codpessoa TEXT, codcli INTEGER, filial TEXT,
+    PRIMARY KEY (empresa, idmaster));
+CREATE INDEX IF NOT EXISTS ix_athenas_nota_num ON athenas_nota (empresa, numero);
+CREATE INDEX IF NOT EXISTS ix_athenas_nota_cli ON athenas_nota (codcli, data);
+CREATE TABLE IF NOT EXISTS athenas_item (
+    empresa SMALLINT, idmaster TEXT, codproduto TEXT, codprod INTEGER, qt NUMERIC(14,4), valor NUMERIC(14,2),
+    preco NUMERIC(14,4));
+CREATE INDEX IF NOT EXISTS ix_athenas_item_nota ON athenas_item (empresa, idmaster);
+CREATE TABLE IF NOT EXISTS athenas_cliente (
+    empresa SMALLINT, codpessoa TEXT, codcli INTEGER, cnpj TEXT, nome TEXT, fantasia TEXT, endereco TEXT,
+    bairro TEXT, cidade TEXT, uf TEXT, cep TEXT, telefone TEXT, celular TEXT, email TEXT, contato TEXT,
+    situacao TEXT, cadastro DATE, PRIMARY KEY (empresa, codpessoa));
+CREATE INDEX IF NOT EXISTS ix_athenas_cliente_codcli ON athenas_cliente (codcli);
+CREATE TABLE IF NOT EXISTS athenas_produto (
+    empresa SMALLINT, codproduto TEXT, codprod INTEGER, nome TEXT, unidade TEXT, ncm TEXT, ativo BOOLEAN,
+    grupo TEXT, peso NUMERIC(14,4), PRIMARY KEY (empresa, codproduto));
+CREATE TABLE IF NOT EXISTS athenas_carga (
+    id SERIAL PRIMARY KEY, carregado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(), dados_ate DATE,
+    notas INTEGER, clientes INTEGER, clientes_vinculados INTEGER, produtos INTEGER, produtos_vinculados INTEGER);
+"""
+
+
+def relatorio(notas, itens, clientes, produtos):
+    vendas = [n for n in notas if n['venda'] and not n['cancelada']]
+    print(f"notas: {len(notas)} saídas · {len(vendas)} vendas válidas · R$ {sum(n['valor'] for n in vendas):,.2f} · "
+          f"até {max(n['data'] for n in notas if n['data'])}")
+    for emp in sorted({n['empresa'] for n in notas}):
+        v = [n for n in vendas if n['empresa'] == emp]
+        print(f"  empresa {emp}: {len(v)} vendas · R$ {sum(n['valor'] for n in v):,.2f} · "
+              f"NFS-e {sum(1 for n in v if n['nfse'])} · canceladas {sum(1 for n in notas if n['empresa'] == emp and n['venda'] and n['cancelada'])}")
+    cli_venda = {(n['empresa'], n['codpessoa']) for n in vendas}
+    cv = [c for k, c in clientes.items() if k in cli_venda]
+    print(f"clientes com venda: {len(cv)} · vinculados ao app: {sum(1 for c in cv if c['codcli'])} · "
+          f"códigos do app distintos: {len({c['codcli'] for c in cv if c['codcli']})}")
+    print(f"produtos: {len(produtos)} · vinculados ao app: {sum(1 for p in produtos.values() if p['codprod'])} · "
+          f"códigos do app distintos: {len({p['codprod'] for p in produtos.values() if p['codprod']})}")
+    print(f"itens: {len(itens)}")
+
+
+ENRIQUECER_SQL = """
+WITH cad AS (
+    SELECT DISTINCT ON (codcli) codcli, nullif(trim(cidade), '') AS cidade, nullif(upper(trim(uf)), '') AS uf,
+           nullif(trim(telefone), '') AS telefone, nullif(trim(celular), '') AS celular
+    FROM athenas_cliente WHERE codcli IS NOT NULL
+    ORDER BY codcli, (coalesce(uf, '') <> '') DESC, (coalesce(telefone, '') <> '') DESC, empresa)
+UPDATE pcclient p SET municent = coalesce(cad.cidade, p.municent), estent = coalesce(cad.uf, p.estent),
+                      telent = coalesce(cad.telefone, p.telent), telcelent = coalesce(cad.celular, p.telcelent)
+FROM cad WHERE cad.codcli = p.codcli;
+-- quem ficou sem UF (o mesmo cliente com dois nomes na planilha: o vínculo ficou com um só):
+-- pelas próprias notas — a NF da planilha diz qual é o cliente no Athenas
+WITH pela_nota AS (
+    SELECT DISTINCT ON (f.codcli) f.codcli, nullif(trim(a.cidade), '') AS cidade, nullif(upper(trim(a.uf)), '') AS uf,
+           nullif(trim(a.telefone), '') AS telefone, nullif(trim(a.celular), '') AS celular
+    FROM faturamento_vendas f
+    JOIN athenas_nota n ON n.empresa = f.codfilial::int AND n.numero = f.numnota
+    JOIN athenas_cliente a ON a.empresa = n.empresa AND a.codpessoa = n.codpessoa
+    GROUP BY f.codcli, a.cidade, a.uf, a.telefone, a.celular
+    ORDER BY f.codcli, count(*) DESC)
+UPDATE pcclient p SET municent = coalesce(p.municent, x.cidade), estent = coalesce(p.estent, x.uf),
+                      telent = coalesce(p.telent, x.telefone), telcelent = coalesce(p.telcelent, x.celular)
+FROM pela_nota x WHERE x.codcli = p.codcli AND p.estent IS NULL;
+UPDATE faturamento_vendas f SET uf = p.estent FROM pcclient p
+WHERE p.codcli = f.codcli AND p.estent IS NOT NULL AND f.uf IS DISTINCT FROM p.estent;
+-- praça do vendedor (a planilha não tem cadastro de vendedor): a cidade/UF mais comum da carteira
+WITH praca AS (
+    SELECT codusur1 AS codusur, mode() WITHIN GROUP (ORDER BY estent) AS uf,
+           mode() WITHIN GROUP (ORDER BY municent) AS cidade
+    FROM pcclient WHERE codusur1 IS NOT NULL AND estent IS NOT NULL GROUP BY codusur1)
+UPDATE pcusuari u SET estado = coalesce(nullif(u.estado, ''), praca.uf), cidade = coalesce(nullif(u.cidade, ''), praca.cidade)
+FROM praca WHERE praca.codusur = u.codusur;
+-- vendedor sem carteira (só vendas): a praça dos clientes para quem ele vendeu
+WITH praca_venda AS (
+    SELECT f.codusur, mode() WITHIN GROUP (ORDER BY p.estent) AS uf, mode() WITHIN GROUP (ORDER BY p.municent) AS cidade
+    FROM faturamento_vendas f JOIN pcclient p ON p.codcli = f.codcli
+    WHERE p.estent IS NOT NULL GROUP BY f.codusur)
+UPDATE pcusuari u SET estado = praca_venda.uf, cidade = coalesce(nullif(u.cidade, ''), praca_venda.cidade)
+FROM praca_venda WHERE praca_venda.codusur = u.codusur AND coalesce(u.estado, '') = '';
+"""
+
+
+def enriquecer(cur):
+    """Cidade, UF e telefones do cadastro do ERP no cliente das análises (pcclient) e a UF em cada venda.
+    A planilha não traz nada disso. Roda no fim da carga do Athenas e da carga da planilha (que apaga e
+    regrava pcclient). Sem as tabelas athenas_* não faz nada."""
+    cur.execute("SELECT to_regclass('athenas_cliente')")
+    if not cur.fetchone()[0]:
+        return 0
+    from sincronia_clientes import garantir_clientes_extra
+    garantir_clientes_extra(cur)          # clientes nascidos de pré-cadastro voltam ao pcclient
+    cur.execute(ENRIQUECER_SQL)
+    cur.execute("SELECT count(*) FROM pcclient WHERE estent IS NOT NULL")
+    return cur.fetchone()[0]
+
+
+def gravar(cur, notas, itens, clientes, produtos):
+    cur.execute("SET lock_timeout = '10s'")
+    cur.execute(DDL)
+    cur.execute("TRUNCATE athenas_nota, athenas_item, athenas_cliente, athenas_produto")
+    cur.executemany("INSERT INTO athenas_nota VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    [(n['empresa'], n['idmaster'], n['numero'], n['nfse'], n['data'], n['tm'], n['tipo'], n['venda'],
+                      n['cancelada'], n['valor'], n['codpessoa'], n['codcli'], n['filial']) for n in notas])
+    prod_map = {k: p['codprod'] for k, p in produtos.items()}
+    venda_ids = {(n['empresa'], n['idmaster']) for n in notas if n['venda']}
+    cur.executemany("INSERT INTO athenas_item VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                    [(i['empresa'], i['idmaster'], i['codproduto'], prod_map.get((i['empresa'], i['codproduto'])),
+                      i['qt'], i['valor'], i['preco']) for i in itens if (i['empresa'], i['idmaster']) in venda_ids])
+    cur.executemany("INSERT INTO athenas_cliente VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    [(c['empresa'], c['codpessoa'], c['codcli'], c['cnpj'], c['nome'], c['fantasia'], c['endereco'],
+                      c['bairro'], c['cidade'], c['uf'], c['cep'], c['telefone'], c['celular'], c['email'],
+                      c['contato'], c['situacao'], c['cadastro']) for c in clientes.values()])
+    cur.executemany("INSERT INTO athenas_produto VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    [(p['empresa'], p['codproduto'], p['codprod'], p['nome'], p['unidade'], p['ncm'], p['ativo'],
+                      p['grupo'], p['peso']) for p in produtos.values()])
+    cur.execute("INSERT INTO athenas_carga (dados_ate, notas, clientes, clientes_vinculados, produtos, produtos_vinculados) "
+                "VALUES (%s,%s,%s,%s,%s,%s)",
+                (max(n['data'] for n in notas if n['data']), len(notas), len(clientes),
+                 sum(1 for c in clientes.values() if c['codcli']), len(produtos),
+                 sum(1 for p in produtos.values() if p['codprod'])))
+
+
+def main(argv):
+    if len(argv) >= 5 and argv[1] == 'exportar':
+        exportar(argv[2], argv[3], argv[4], argv[5] if len(argv) > 5 and not argv[5].startswith('-') else '2024-01-01')
+        return
+    if len(argv) >= 4 and argv[1] == 'carregar':
+        from planilha_vendas import conectar
+        from dotenv import load_dotenv
+        regras = json.loads(Path(argv[3]).read_text(encoding='utf-8'))
+        notas, itens, clientes, produtos = ler_exports(argv[2], regras)
+        load_dotenv(APP / '.env')
+        banco = os.getenv('ANALYTICS_DB_NAME', '')
+        if not banco or 'demo' in banco:
+            raise SystemExit(f"ANALYTICS_DB_NAME='{banco}': aponte para o banco analítico da Sollis.")
+        c = conectar(banco)
+        with c.cursor() as cur:
+            vincular(notas, itens, clientes, produtos, cur)
+        relatorio(notas, itens, clientes, produtos)
+        if '--aplicar' in argv:
+            with c.cursor() as cur:
+                gravar(cur, notas, itens, clientes, produtos)
+                n = enriquecer(cur)
+            c.commit()
+            print(f"clientes das análises com cidade/UF do ERP: {n}")
+            # ciclo do cliente novo: pré-cadastros do app × cadastro do ERP (banco do app = DB_* do .env)
+            import psycopg2
+            import sincronia_clientes
+            app_c = psycopg2.connect(host=os.getenv('DB_HOST', 'localhost'), port=os.getenv('DB_PORT', '5432'),
+                                     user=os.getenv('DB_USER', 'postgres'), password=os.getenv('DB_PASSWORD', ''),
+                                     dbname=os.getenv('DB_NAME'))
+            try:
+                print('sincronia com o app:', sincronia_clientes.sincronizar(app_c, c))
+                import carteira_dono   # troca de vendedor feita na plataforma vale por cima da planilha
+                print('trocas de vendedor da plataforma (reaplicadas, caíram):', carteira_dono.reaplicar(app_c, c, pode_cair=False))
+            finally:
+                app_c.close()
+            print(f"gravado em {banco} ({datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC)")
+        else:
+            print('\n(relatório — nada gravado; rode com --aplicar)')
+        c.close()
+        return
+    raise SystemExit(__doc__)
+
+
+if __name__ == '__main__':
+    main(sys.argv)

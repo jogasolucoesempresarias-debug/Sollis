@@ -100,7 +100,7 @@
 
   <div class="blocos">
     <div class="card-bloco">
-      <h3>Treemap — Departamentos (tamanho = venda, cor = margem)</h3>
+      <h3>Treemap — Departamentos (tamanho = venda, cor = participação)</h3>
       <div class="treemap" id="treemap"></div>
     </div>
     <div class="card-bloco">
@@ -159,6 +159,13 @@ async function loadMe() {
   } catch (e) {}
 }
 
+function corParticipacao(share) {
+  // azul mais forte = maior fatia da venda (raiz, para as pequenas não sumirem)
+  const s = Math.max(0, Math.min(1, share || 0));
+  const l = 70 - Math.round(Math.sqrt(s) * 38);   // 70% (clara) → 32% (escura)
+  return `hsl(205, 70%, ${l}%)`;
+}
+
 function corMargem(margem) {
   // verde alto, vermelho baixo
   const pct = Math.max(0, Math.min(0.5, margem || 0));  // 0..50%
@@ -180,8 +187,8 @@ function renderTreemap(cats) {
   ].filter(s => s.items.length > 0);
 
   const renderCell = (c) => {
-    const color = corMargem(c.margem);
-    const titulo = `${c.nome}\nVenda: ${BRL.format(c.venda)}\nLucro: ${BRL.format(c.lucro)}\nMargem: ${PCT(c.margem)}\nClientes: ${NUM.format(c.clientes_unicos)}\nProdutos: ${NUM.format(c.produtos_unicos)}`;
+    const color = corParticipacao(c.share);   // base sem custo: margem seria 100% em tudo
+    const titulo = `${c.nome}\nVenda: ${BRL.format(c.venda)}\nParticipação: ${PCT(c.share)}\nClientes: ${NUM.format(c.clientes_unicos)}\nProdutos: ${NUM.format(c.produtos_unicos)}`;
     return `
       <div class="tm-cell ${c.tem_nome ? '' : 'sem-nome'}"
            style="flex: ${c.venda || 1} 1 0; min-width: 60px; background: ${color};"
@@ -190,7 +197,7 @@ function renderTreemap(cats) {
         <div class="tm-nome">${(c.nome || '').slice(0, 24)}</div>
         <div>
           <div class="tm-val">${BRL.format(c.venda)}</div>
-          <div class="tm-meta">${PCT(c.margem)} margem · ${PCT(c.share)} share</div>
+          <div class="tm-meta">${PCT(c.share)} da venda · ${NUM.format(c.clientes_unicos || 0)} clientes</div>
         </div>
       </div>
     `;
@@ -259,11 +266,11 @@ async function abrirDrillCategoria(codepto, nome) {
         <div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid var(--border);">
           <div>
             <div style="font-weight:600;font-size:0.84rem;">${r.CLIENTE || ('Cliente #'+r.CODCLI)}</div>
-            <div style="font-size:0.72rem;color:var(--text-dim);">RCA ${r.CODUSUR || '—'} · ${r.UF || '—'}</div>
+            <div style="font-size:0.72rem;color:var(--text-dim);">${r.VENDEDOR || (r.CODUSUR ? 'Vendedor ' + r.CODUSUR : 'Sem vendedor')} · ${r.UF || '—'}</div>
           </div>
           <div style="text-align:right;font-family:'JetBrains Mono',monospace;font-size:0.82rem;">
             ${BRL.format(r.VendaCat || 0)}<br>
-            <span style="color:var(--green);">lucro ${BRL.format(r.LucroCat || 0)}</span>
+            <span class="so-custo" style="color:var(--green);">lucro ${BRL.format(r.LucroCat || 0)}</span>
           </div>
         </div>
       `).join('')}

@@ -88,12 +88,10 @@
   <script src="/static/joga-header.js"></script>
 
   <div class="controls">
-    <span class="ctrl-label">Universo</span>
-    <select id="selUniverso" onchange="setFiltro('universo', this.value)">
-      <option value="">Todos</option><option value="campo">Campo</option>
-      <option value="lojas">Lojas</option><option value="telemarketing">Telemarketing</option>
-    </select>
-    <span class="ctrl-label" style="margin-left:10px">Comparar</span>
+    <!-- "Universo" (campo/lojas/telemarketing) é da Multpel; a Sollis tem um time só. O select fica
+         oculto (o filtro continua aceitando ?universo= na URL, sem efeito aqui). -->
+    <select id="selUniverso" hidden onchange="setFiltro('universo', this.value)"><option value="">Todos</option></select>
+    <span class="ctrl-label">Comparar</span>
     <div style="display:flex;gap:6px">
       <button class="btn-sm on" id="compMes" onclick="setComp('mes')" title="Último mês fechado contra o anterior">Mês anterior</button>
       <button class="btn-sm" id="compPer" onclick="setComp('periodo')" title="Média dos 3 meses antes do uso registrado × média dos meses desde então">Antes × depois do uso</button>
@@ -124,11 +122,11 @@
     <h3 id="tituloTabela">Times — antes × depois</h3>
     <div class="table-scroll"><table>
       <thead>
-        <tr class="grp"><th></th><th></th>
+        <tr class="grp"><th></th>
           <th colspan="3" class="num">Cobertura</th><th colspan="3" class="num">% da base em risco</th>
           <th colspan="2" class="num" id="thSaldo">Saldo de recuperação / mês</th></tr>
         <tr>
-          <th id="thNome">Time</th><th>Universo</th>
+          <th id="thNome">Time</th>
           <th class="num thA">Antes</th><th class="num thD">Depois</th><th class="num">Δ</th>
           <th class="num thA">Antes</th><th class="num thD">Depois</th><th class="num">Δ</th>
           <th class="num thA" title="Recuperados (risco + perdida) − entraram em risco (no período, a média por mês). Positivo = recuperou mais do que perdeu">Antes</th>
@@ -316,7 +314,7 @@ const marcoPlugin = {
     const x = ch.scales.x.getPixelForValue(i), { top, bottom } = ch.chartArea, c = ch.ctx;
     c.save(); c.strokeStyle = opts.cor || '#888'; c.setLineDash([4, 4]); c.beginPath();
     c.moveTo(x, top); c.lineTo(x, bottom); c.stroke();
-    c.fillStyle = opts.cor || '#888'; c.font = '11px DM Sans'; c.fillText('uso registrado', x + 4, top + 12);
+    rotuloLegivel(c, 'uso registrado', x + 4, top + 14, 'left', '600 11px DM Sans');
     c.restore();
   },
 };
@@ -324,6 +322,21 @@ const marcoPlugin = {
 // "Antes × depois do uso": as duas médias tracejadas sobre os meses de cada período — sem isto o
 // card (média de 3 pontos) não aparecia em ponto nenhum do gráfico e parecia não bater (João,
 // 04/11/2026). opts.segs = [{meses:[anomes…], valor, rotulo}].
+// Rótulo escrito no gráfico: cor de TEXTO do tema (o cinza #888 sumia no fundo escuro) com uma
+// caixinha da cor do painel por trás, para não brigar com as linhas e barras.
+function rotuloLegivel(c, txt, x, y, align, fonte) {
+  const css = getComputedStyle(document.documentElement);
+  c.save();
+  c.font = fonte; c.textAlign = align; c.textBaseline = 'alphabetic';
+  const w = c.measureText(txt).width, h = 15, pad = 4;
+  const x0 = align === 'right' ? x - w - pad : x - pad;
+  c.globalAlpha = 0.9; c.fillStyle = css.getPropertyValue('--surface').trim() || '#111827';
+  c.fillRect(x0, y - h + 3, w + pad * 2, h + 2);
+  c.globalAlpha = 1; c.fillStyle = css.getPropertyValue('--text').trim() || '#e5e7eb';
+  c.fillText(txt, x, y);
+  c.restore();
+}
+
 const mediasPlugin = {
   id:'medias',
   afterDatasetsDraw(ch, _a, opts) {
@@ -338,9 +351,8 @@ const mediasPlugin = {
       c.save(); c.strokeStyle = opts.cor || '#888'; c.lineWidth = 1.5; c.setLineDash([6, 4]);
       c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke();
       // "depois" escrito na ponta DIREITA: na esquerda ele cai em cima do "uso registrado"
-      c.fillStyle = opts.cor || '#888'; c.font = '600 11px DM Sans';
-      if (s.direita) { c.textAlign = 'right'; c.fillText(s.rotulo, x1 - 4, y - 5); }
-      else c.fillText(s.rotulo, x0 + 4, y - 5);
+      if (s.direita) rotuloLegivel(c, s.rotulo, x1 - 4, y - 6, 'right', '700 11.5px DM Sans');
+      else rotuloLegivel(c, s.rotulo, x0 + 4, y - 6, 'left', '700 11.5px DM Sans');
       c.restore();
     });
   },
@@ -404,7 +416,7 @@ function linhaTabela(r, drill) {
   const acao = id == null ? '' : (vend ? `onclick="irVendedor(${Number(id)})"` : (drill ? `onclick="irTime(${Number(id)})"` : ''));
   const sel = vend && String(id) === F.vendedor;
   return `<tr class="${acao ? 'click' : ''}" ${acao} ${sel ? 'style="background:rgba(var(--accent-rgb),.10);font-weight:600"' : ''}>
-    <td>${esc(r.nome)}</td><td class="small">${esc(r.universo || '—')}</td>
+    <td>${esc(r.nome)}</td>
     <td class="num">${PCT(cp.a.cobertura)}</td><td class="num">${PCT(cp.d.cobertura)}</td>
     <td class="num ${cls(cp.dCob, true)}">${PP(cp.dCob)}</td>
     <td class="num">${PCT(cp.a.pct_risco)}</td><td class="num">${PCT(cp.d.pct_risco)}</td>
@@ -414,9 +426,9 @@ function linhaTabela(r, drill) {
 }
 
 function renderTabela() {
-  const drill = !!F.supervisor;
+  const drill = !!F.supervisor || (_d.times.length === 1 && _d.rcas.length > 0);   // time único: direto nos vendedores
   const rc = rotComp(), comp = _comp === 'periodo' ? 'antes × depois do uso' : `${rc.a} × ${rc.d}`;
-  document.getElementById('tituloTabela').textContent = (drill ? 'Vendedores do time — ' : 'Times — ') + comp;
+  document.getElementById('tituloTabela').textContent = (drill ? (F.supervisor ? 'Vendedores do time — ' : 'Vendedores — ') : 'Times — ') + comp;
   document.getElementById('thNome').textContent = drill ? 'Vendedor' : 'Time';
   const linhas = drill ? _d.rcas : _d.times;
   document.getElementById('tabBody').innerHTML = linhas.length ? linhas.map(r => linhaTabela(r, !drill)).join('')

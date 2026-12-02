@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Metas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="/static/fetch-resiliente.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .top-bar { padding: 14px 26px; display: flex; justify-content: space-between; align-items: center;
+             gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--border);
+             background: rgba(var(--surface-rgb), 0.7); backdrop-filter: blur(6px); }
+  .top-bar .brand { display: flex; align-items: center; gap: 12px; }
+  .top-bar .brand .mark { width: 36px; height: 36px; border-radius: 8px; }
+  .top-bar h1 { font-size: 1.3rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .meta { font-size: 0.74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+  .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn-sm { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+    font-family: 'DM Sans', sans-serif; font-weight: 500; font-size: 0.78rem; border-radius: 7px; cursor: pointer;
+    text-decoration: none; display: inline-block; }
+  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .container { max-width: 1320px; margin: 0 auto; padding: 26px 22px 60px; }
+  h2 { font-size: 1.3rem; margin-bottom: 4px; }
+  .sub { color: var(--text-dim); font-size: .85rem; margin-bottom: 14px; line-height: 1.5; }
+  .filtros { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 14px; }
+  .filtros label { font-size: .68rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); display: block; margin-bottom: 3px; }
+  select { background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+           padding: 8px 10px; font-family: inherit; font-size: .88rem; min-width: 160px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 13px 15px; }
+  .kpi .l { font-size: .68rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); }
+  .kpi .v { font-size: 1.45rem; font-weight: 700; margin-top: 4px; }
+  .kpi .s { font-size: .76rem; color: var(--text-dim); margin-top: 2px; }
+  .painel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 4px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+  th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { font-size: .68rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); font-weight: 600; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-family: 'JetBrains Mono', monospace; white-space: nowrap; }
+  tr.grupo td { background: var(--surface2); font-size: .72rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); font-weight: 700; }
+  tbody tr.lin { cursor: pointer; } tbody tr.lin:hover td { background: var(--surface2); }
+  .barra { height: 8px; border-radius: 6px; background: var(--surface2); overflow: hidden; min-width: 110px; position: relative; }
+  .barra i { display: block; height: 100%; border-radius: 6px; }
+  .barra b { position: absolute; top: -1px; width: 2px; height: 10px; background: var(--text); opacity: .55; }
+  .ok { color: #34d399; } .ate { color: #fbbf24; } .mal { color: #f87171; }
+  .dim { color: var(--text-dim); font-size: .78rem; }
+  .vazio { color: var(--text-dim); padding: 28px; text-align: center; }
+  .nota { font-size: .78rem; color: var(--text-dim); margin-top: 12px; line-height: 1.55; }
+  .fundo { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; z-index: 50; }
+  .gaveta { position: fixed; top: 0; right: 0; bottom: 0; width: min(620px, 100%); background: var(--bg);
+            border-left: 1px solid var(--border); overflow-y: auto; padding: 22px; z-index: 51; display: none; }
+  .aberta .fundo, .aberta .gaveta { display: block; }
+  .fechar { float: right; }
+
+  /* tabela com rolagem própria: barra lateral sempre à vista e cabeçalho fixo */
+  .painel { max-height: calc(100vh - 170px); overflow: auto; }
+  .painel thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+  td.quebra { overflow-wrap: anywhere; min-width: 160px; max-width: 320px; }
+</style>
+</head>
+<!-- Sem dado embutido: tudo vem de /api/metas/produtos (protegido; vendedor só vê a própria meta). -->
+<body data-page="metas">
+<div class="top-bar" data-joga-header data-titulo="Metas"></div>
+<script src="/static/joga-header.js"></script>
+
+<div class="container">
+  <h2>Metas por produto</h2>
+  <div class="sub" id="sub">Meta em quantidade por produto, da "Tabela de preços e metas". Projeção pelo ritmo dos dias úteis do mês.</div>
+  <div class="filtros">
+    <div><label>Mês</label><select id="mes" onchange="carregar()"></select></div>
+    <div id="boxVend"><label>Vendedor</label><select id="vend" onchange="carregar()"><option value="">Empresa (todos)</option></select></div>
+  </div>
+  <div class="kpis" id="kpis"></div>
+  <div class="painel"><table>
+    <thead><tr><th>Produto</th><th class="num">Meta</th><th class="num">Realizado</th><th>Atingido</th>
+      <th class="num">Projeção</th><th class="num">Falta / dia útil</th><th class="num" id="thBat">Vendedores na meta</th></tr></thead>
+    <tbody id="corpo"><tr><td colspan="7" class="vazio">Carregando…</td></tr></tbody>
+  </table></div>
+  <div class="nota" id="nota"></div>
+</div>
+
+<div id="gav"><div class="fundo" onclick="fechar()"></div><div class="gaveta" id="gaveta"></div></div>
+
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const NUM = v => (Number(v) || 0).toLocaleString('pt-BR', {maximumFractionDigits: 0});
+const PCT = v => v == null ? '—' : (v * 100).toFixed(0) + '%';
+const MESES = ['', 'jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const rotMes = am => MESES[am % 100] + '/' + String(Math.floor(am / 100)).slice(2);
+const cor = p => p == null ? 'var(--text-dim)' : p >= 1 ? '#34d399' : p >= .7 ? '#fbbf24' : '#f87171';
+const classe = p => p == null ? '' : p >= 1 ? 'ok' : p >= .7 ? 'ate' : 'mal';
+let dados = null;
+
+function barra(pct, proj) {
+  const w = Math.min(100, (pct || 0) * 100);
+  const m = proj != null ? `<b style="left:${Math.min(100, proj * 100)}%" title="Projeção ${PCT(proj)}"></b>` : '';
+  return `<div style="display:flex;align-items:center;gap:8px"><div class="barra" style="flex:1"><i style="width:${w}%;background:${cor(pct)}"></i>${m}</div>
+    <span class="${classe(pct)}" style="font-family:'JetBrains Mono',monospace;font-size:.8rem;min-width:40px;text-align:right">${PCT(pct)}</span></div>`;
+}
+
+async function carregar() {
+  const corpo = document.getElementById('corpo');
+  const p = new URLSearchParams();
+  const sm = document.getElementById('mes'), sv = document.getElementById('vend');
+  if (sm.value) p.set('anomes', sm.value);
+  if (sv.value) p.set('codusur', sv.value);
+  try {
+    const r = await fetch('/api/metas/produtos?' + p, {credentials: 'same-origin'});
+    dados = await r.json();
+    if (!r.ok || !dados.ok) throw new Error(dados.error || 'Erro ' + r.status);
+  } catch (e) { corpo.innerHTML = `<tr><td colspan="7" class="vazio">${esc(e.message)}</td></tr>`; return; }
+  const d = dados;
+  if (!sm.options.length) sm.innerHTML = d.meses.map(m => `<option value="${m}" ${m === d.anomes ? 'selected' : ''}>${rotMes(m)}</option>`).join('');
+  if (sv.options.length <= 1) sv.innerHTML += d.vendedores_com_meta.map(v => `<option value="${v.codusur}">${esc(v.nome)}</option>`).join('');
+  if (d.codusur && sv.value !== String(d.codusur)) { sv.value = String(d.codusur); if (!sv.value) document.getElementById('boxVend').hidden = true; }
+  const empresa = !d.codusur;
+  document.getElementById('thBat').style.display = empresa && d.escopo === 'vendedor' ? '' : 'none';
+  const r = d.resumo, dias = d.dias;
+  document.getElementById('kpis').innerHTML = `
+    <div class="kpi"><div class="l">Atingido (média dos produtos)</div><div class="v ${classe(r.pct_medio)}">${PCT(r.pct_medio)}</div><div class="s">${empresa ? 'empresa' : esc(d.vendedor_nome || '')} · ${rotMes(d.anomes)}</div></div>
+    <div class="kpi"><div class="l">Projeção (média)</div><div class="v ${classe(r.pct_proj_medio)}">${PCT(r.pct_proj_medio)}</div><div class="s">${dias.decorridos} de ${dias.mes} dias úteis</div></div>
+    <div class="kpi"><div class="l">Produtos na meta</div><div class="v">${r.batidas} <span class="dim">de ${r.produtos}</span></div><div class="s">${r.no_caminho} no ritmo de bater</div></div>
+    <div class="kpi"><div class="l">Dias úteis restantes</div><div class="v">${dias.restantes}</div><div class="s">vendas carregadas até ${new Date(d.vendas_ate + 'T12:00').toLocaleDateString('pt-BR')}</div></div>`;
+  let grupo = null, html = '';
+  for (const x of d.produtos) {
+    if (x.grupo !== grupo) { grupo = x.grupo; html += `<tr class="grupo"><td colspan="7">${esc(grupo || 'Sem grupo')}</td></tr>`; }
+    const un = esc(x.unidade || '');
+    html += `<tr class="${empresa && x.vendedores.length ? 'lin' : ''}" ${empresa && x.vendedores.length ? `onclick="abrir(${x.codprod})"` : ''}>
+      <td><b>${esc(x.descricao)}</b>${empresa && d.escopo === 'vendedor' ? `<div class="dim">${NUM(x.meta_por_vendedor)} ${un} por vendedor</div>` : ''}</td>
+      <td class="num">${x.meta == null ? '—' : NUM(x.meta) + ' ' + un}</td><td class="num">${NUM(x.realizado)} ${un}</td>
+      <td style="min-width:180px">${barra(x.pct_realizado, x.pct_projecao)}</td>
+      <td class="num ${classe(x.pct_projecao)}">${NUM(x.projecao)} ${un}</td>
+      <td class="num">${x.necessidade_dia ? NUM(x.necessidade_dia) + ' ' + un : '—'}</td>
+      <td class="num" style="${empresa && d.escopo === 'vendedor' ? '' : 'display:none'}">${x.bateram} / ${x.vendedores.length}</td></tr>`;
+  }
+  document.getElementById('corpo').innerHTML = html || '<tr><td colspan="7" class="vazio">Nenhum produto com meta na tabela de preços.</td></tr>';
+  document.getElementById('nota').innerHTML = d.escopo === 'vendedor'
+    ? `A meta da tabela é <b>por vendedor, por mês</b>. Na visão da empresa, a meta do produto = meta × ${d.vendedores_com_meta.length} vendedores com carteira. ` +
+      `Clique num produto para ver cada vendedor. O traço na barra marca a projeção do mês.`
+    : 'A meta da tabela é da empresa, por mês. O traço na barra marca a projeção do mês.';
+}
+
+function abrir(codprod) {
+  const x = dados.produtos.find(p => p.codprod === codprod); if (!x) return;
+  const un = esc(x.unidade || '');
+  document.getElementById('gav').classList.add('aberta');
+  document.getElementById('gaveta').innerHTML = `<button class="btn-sm fechar" onclick="fechar()">Fechar</button>
+    <h3 style="font-size:1.15rem">${esc(x.descricao)}</h3>
+    <div class="dim">${rotMes(dados.anomes)} · meta ${NUM(x.meta_por_vendedor)} ${un} por vendedor · ${x.bateram} de ${x.vendedores.length} na meta</div>
+    <div class="painel" style="margin-top:14px"><table><thead><tr><th>Vendedor</th><th class="num">Realizado</th><th>Atingido</th><th class="num">Projeção</th></tr></thead><tbody>
+    ${x.vendedores.map(v => `<tr><td>${esc(v.nome)}</td><td class="num">${NUM(v.realizado)} ${un}</td>
+      <td style="min-width:170px">${barra(v.pct_realizado, v.pct_projecao)}</td><td class="num ${classe(v.pct_projecao)}">${NUM(v.projecao)} ${un}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+function fechar() { document.getElementById('gav').classList.remove('aberta'); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });
+carregar();
+</script>
+</body>
+</html>

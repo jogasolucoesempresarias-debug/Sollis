@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Faturamento — pedidos do app</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="/static/fetch-resiliente.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .top-bar { padding: 14px 26px; display: flex; justify-content: space-between; align-items: center;
+             gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--border);
+             background: rgba(var(--surface-rgb), 0.7); backdrop-filter: blur(6px); }
+  .top-bar .brand { display: flex; align-items: center; gap: 12px; }
+  .top-bar .brand .mark { width: 36px; height: 36px; border-radius: 8px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2)); display: flex; align-items: center;
+    justify-content: center; font-weight: 700; color: var(--sobre-accent); font-size: 1.05rem; }
+  .top-bar h1 { font-size: 1.3rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .meta { font-size: 0.74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+  .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn-sm { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+    font-family: 'DM Sans', sans-serif; font-weight: 500; font-size: 0.78rem; border-radius: 7px; cursor: pointer;
+    transition: all 0.15s; text-decoration: none; display: inline-block; }
+  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .btn-sm.active { border-color: var(--accent); color: var(--accent); }
+  .container { max-width: 1240px; margin: 0 auto; padding: 26px 22px 60px; }
+  h2 { font-size: 1.3rem; margin-bottom: 4px; }
+  .sub { color: var(--text-dim); font-size: .85rem; margin-bottom: 18px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+         cursor: pointer; text-align: left; color: inherit; font: inherit; }
+  .kpi.on { border-color: var(--accent); }
+  .kpi .l { font-size: .68rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); }
+  .kpi .v { font-size: 1.5rem; font-weight: 700; margin-top: 4px; }
+  .kpi .s { font-size: .76rem; color: var(--text-dim); margin-top: 2px; }
+  .painel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 6px 4px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+  th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: .68rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); font-weight: 600; }
+  td.num, th.num { text-align: right; font-family: 'JetBrains Mono', monospace; white-space: nowrap; }
+  tbody tr.lin { cursor: pointer; }
+  tbody tr.lin:hover td { background: var(--surface2); }
+  .badge { font-size: .7rem; padding: 2px 8px; border-radius: 20px; display: inline-block; white-space: nowrap; }
+  .b-aberto { background: rgba(251,146,60,.16); color: #fb923c; }
+  .b-ok { background: rgba(52,211,153,.16); color: #34d399; }
+  .b-parcial { background: rgba(96,165,250,.16); color: #60a5fa; }
+  .b-canc { background: rgba(248,113,113,.16); color: #f87171; }
+  .b-novo { background: rgba(167,139,250,.16); color: #a78bfa; }
+  .sug { font-size: .78rem; color: #34d399; }
+  .dim { color: var(--text-dim); font-size: .78rem; }
+  .vazio { color: var(--text-dim); padding: 28px; text-align: center; }
+  .aviso { font-size: .8rem; color: var(--text-dim); margin: -8px 0 14px; }
+  /* gaveta do pedido */
+  .fundo { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; z-index: 50; }
+  .gaveta { position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100%); background: var(--bg);
+            border-left: 1px solid var(--border); overflow-y: auto; padding: 22px; z-index: 51; display: none; }
+  .aberta .fundo, .aberta .gaveta { display: block; }
+  .gaveta h3 { font-size: 1.15rem; margin-bottom: 2px; }
+  .gaveta .fechar { float: right; }
+  .bloco { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-top: 14px; }
+  .bloco h4 { font-size: .72rem; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); margin-bottom: 8px; }
+  input[type=text], input[type=number] { background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-family: inherit; font-size: .9rem; }
+  input.q { width: 90px; text-align: right; }
+  .linha { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .btn { padding: 9px 16px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface2);
+         color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--sobre-accent); }
+  .btn.perigo { color: #f87171; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .erro { color: #f87171; font-size: .85rem; margin-top: 8px; }
+  .chip-nf { cursor: pointer; border: 1px solid rgba(52,211,153,.4); }
+  .ev { font-size: .8rem; padding: 4px 0; border-bottom: 1px dashed var(--border); }
+  .ev:last-child { border-bottom: 0; }
+  @media (max-width: 760px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+
+  /* tabela com rolagem própria: barra lateral sempre à vista e cabeçalho fixo */
+  .painel { max-height: calc(100vh - 170px); overflow: auto; }
+  .painel thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+  td.quebra { overflow-wrap: anywhere; min-width: 160px; max-width: 320px; }
+</style>
+</head>
+<!-- Sem dado embutido: o HTML da raiz é servido cru; tudo vem de /api/faturamento/* (protegido). -->
+<body data-page="faturamento">
+<div class="top-bar" data-joga-header data-titulo="Faturamento"></div>
+<script src="/static/joga-header.js"></script>
+
+<div class="container">
+  <h2>Pedidos para faturar</h2>
+  <div class="sub">Pedidos tirados no app do vendedor. Emita a nota no ERP e registre o número aqui — o pedido vira
+    <b>Faturado</b> e o vendedor vê no celular.</div>
+  <div class="aviso" id="aviso-athenas"></div>
+  <div class="kpis" id="kpis"></div>
+  <div class="painel"><table>
+    <thead><tr><th>Pedido</th><th>Data</th><th>Cliente</th><th>Vendedor</th><th>Empresa</th>
+      <th class="num">Itens</th><th class="num">Total</th><th id="th-extra">Nota</th></tr></thead>
+    <tbody id="corpo"><tr><td colspan="8" class="vazio">Carregando…</td></tr></tbody>
+  </table></div>
+</div>
+
+<div id="gav"><div class="fundo" onclick="fechar()"></div><div class="gaveta" id="gaveta"></div></div>
+
+<script>
+const ROT = {a_faturar: 'A faturar', em_faturamento: 'Em faturamento', faturado: 'Faturado', parcial: 'Faturado parcial', cancelado: 'Cancelado'};
+const COR = {a_faturar: 'b-aberto', em_faturamento: 'b-parcial', faturado: 'b-ok', parcial: 'b-parcial', cancelado: 'b-canc'};
+let estado = {status: 'a_faturar', empresas: {}, podeOperar: false, ped: null};
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const brl = v => (Number(v) || 0).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+const qtd = v => (Number(v) || 0).toLocaleString('pt-BR', {maximumFractionDigits: 3});
+const dia = s => s ? new Date(s.length <= 10 ? s + 'T12:00:00' : s).toLocaleDateString('pt-BR') : '';
+const hora = s => s ? new Date(s).toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}) : '';
+const diasDesde = s => Math.floor((Date.now() - new Date(s)) / 864e5);
+
+async function api(url, opts) {
+  const r = await fetch(url, Object.assign({credentials: 'same-origin', headers: {'Content-Type': 'application/json'}}, opts || {}));
+  const j = await r.json().catch(() => ({ok: false, error: 'Resposta inválida do servidor'}));
+  if (!r.ok || !j.ok) throw new Error(j.error || ('Erro ' + r.status));
+  return j;
+}
+
+async function carregarEmpresas() {
+  try { const j = await api('/api/vendas/config'); (j.empresas || []).forEach(e => estado.empresas[e.codigo] = e.nome); } catch (e) {}
+}
+
+async function carregar() {
+  const corpo = document.getElementById('corpo');
+  try {
+    const j = await api('/api/faturamento/fila?status=' + estado.status);
+    estado.podeOperar = j.pode_operar;
+    kpis(j.resumo);
+    const a = j.athenas;
+    document.getElementById('aviso-athenas').innerHTML = a && a.dados_ate
+      ? `Notas do ERP carregadas até <b>${dia(a.dados_ate)}</b> — quando a nota do cliente aparece, ela é sugerida no pedido.`
+      : 'As notas do ERP ainda não foram carregadas: registre o número da nota manualmente.';
+    document.getElementById('th-extra').textContent = estado.status === 'a_faturar' ? 'Nota no ERP' :
+      estado.status === 'cancelado' ? 'Motivo' : 'Nota';
+    if (!j.pedidos.length) {
+      corpo.innerHTML = `<tr><td colspan="8" class="vazio">Nenhum pedido ${ROT[estado.status].toLowerCase()}.</td></tr>`;
+      return;
+    }
+    corpo.innerHTML = j.pedidos.map(p => {
+      const novo = (p.codcli ? '' : ' <span class="badge b-novo">cliente novo</span>')
+        + (p.status === 'em_faturamento' ? ' <span class="badge b-parcial">em faturamento</span>' : '')
+        + (p.solicitacao ? ' <span class="badge b-canc" title="' + esc(p.solicitacao) + '">alteração pedida</span>' : '')
+        + (p.desconto_acima_max ? ` <span class="badge b-canc" title="Desconto sobre a tabela acima do limite das condições comerciais">desconto ${String(p.desconto_pct).replace('.', ',')}%</span>` : '');
+      let extra = '';
+      if (estado.status === 'a_faturar') {
+        extra = (p.notas_sugeridas || []).length
+          ? `<span class="sug">NF ${esc(p.notas_sugeridas[0].nf)} · ${brl(p.notas_sugeridas[0].valor)}</span>`
+          : `<span class="dim">há ${diasDesde(p.criado_em)} dia(s)</span>`;
+      } else if (estado.status === 'cancelado') {
+        extra = '<span class="dim">ver pedido</span>';
+      } else {
+        extra = esc(p.nf || '');
+      }
+      return `<tr class="lin" onclick="abrir(${p.id})"><td>#${p.id}</td><td>${dia(p.criado_em)}</td>
+        <td>${esc(p.cliente_nome)}${novo}</td><td>${esc(p.vendedor_nome || '')}</td>
+        <td>${esc(estado.empresas[p.empresa] || p.empresa)}</td><td class="num">${p.itens}</td>
+        <td class="num">${brl(p.total)}</td><td>${extra}</td></tr>`;
+    }).join('');
+  } catch (e) {
+    corpo.innerHTML = `<tr><td colspan="8" class="vazio">${esc(e.message)}</td></tr>`;
+  }
+}
+
+function kpis(r) {
+  document.getElementById('kpis').innerHTML = ['a_faturar', 'faturado', 'parcial', 'cancelado'].map(s => {
+    const x = r[s] || {qtd: 0, valor: 0};
+    const extra = s === 'a_faturar' && x.mais_antigo ? `mais antigo há ${diasDesde(x.mais_antigo)} dia(s)`
+      + (x.em_faturamento ? ` · ${x.em_faturamento} em faturamento` : '') + (r.solicitacoes ? ` · <b style="color:#f87171">${r.solicitacoes} alteração(ões) pedida(s)</b>` : '') : brl(x.valor);
+    return `<button class="kpi${estado.status === s ? ' on' : ''}" onclick="filtrar('${s}')">
+      <div class="l">${ROT[s]}</div><div class="v">${x.qtd}</div><div class="s">${s === 'a_faturar' ? brl(x.valor) + ' · ' : ''}${extra}</div></button>`;
+  }).join('');
+}
+
+function filtrar(s) { estado.status = s; carregar(); }
+
+async function abrir(id) {
+  const g = document.getElementById('gaveta');
+  document.getElementById('gav').classList.add('aberta');
+  g.innerHTML = '<div class="vazio">Carregando…</div>';
+  try {
+    const j = await api('/api/faturamento/pedidos/' + id);
+    estado.ped = j.pedido; estado.podeOperar = j.pode_operar; estado.aviso = null;
+    desenhar();
+  } catch (e) { g.innerHTML = `<div class="erro">${esc(e.message)}</div>`; }
+}
+
+function fechar() { document.getElementById('gav').classList.remove('aberta'); estado.ped = null; estado.aviso = null; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });
+
+function desenhar() {
+  const p = estado.ped, aberto = ['a_faturar', 'em_faturamento'].includes(p.status), op = estado.podeOperar;
+  const parcial = p.status === 'parcial';
+  const cn = p.cliente_novo;
+  const itens = p.itens.map(it => `<tr><td>${esc(it.descricao)}</td><td class="num">${qtd(it.qtd)} ${esc(it.unidade || '')}</td>
+      <td class="num">${brl(it.preco_unit)}</td><td class="num">${brl(it.total)}</td>
+      <td class="num">${aberto && op ? `<input class="q" type="number" min="0" step="any" data-item="${it.id}" value="${Number(it.qtd)}">`
+        : parcial && op ? `<span class="dim">${qtd(it.qtd_faturada || 0)} já + </span><input class="q" type="number" min="0" step="any" data-item="${it.id}" value="${Math.max(0, Number(it.qtd) - Number(it.qtd_faturada || 0))}">`
+        : (it.qtd_faturada != null ? qtd(it.qtd_faturada) : '')}</td></tr>`).join('');
+  const sug = (p.notas_sugeridas || []).map(n => `<span class="badge b-ok chip-nf" onclick="usarNf('${esc(n.nf)}')"
+      title="Usar esta nota">NF ${esc(n.nf)} · ${dia(n.data)} · ${brl(n.valor)}${n.diferenca ? ' (' + (n.diferenca > 0 ? '+' : '') + brl(n.diferenca) + ')' : ''}</span>`).join(' ');
+  const eventos = (p.eventos || []).map(ev => {
+    const d = ev.detalhe || {};
+    const txt = {enviado: 'Pedido enviado pelo app', faturado: 'Faturado · NF ' + (d.nf || ''),
+      faturado_parcial: 'Faturado parcial · NF ' + (d.nf || ''), complemento: 'Restante faturado · NF ' + (d.nf || ''),
+      cancelado: 'Cancelado pelo faturamento · ' + (d.motivo || ''), cancelado_vendedor: 'Cancelado pelo vendedor · ' + (d.motivo || ''),
+      em_faturamento: 'Faturamento iniciado (emitindo a nota)', devolvido_fila: 'Devolvido para a fila',
+      faturamento_cancelado: 'Faturamento cancelado · NF ' + (d.nf_cancelada || '') + ' · ' + (d.motivo || ''),
+      reativado: 'Pedido reativado', editado: 'Pedido alterado pelo vendedor · total ' + brl(d.total_antes) + ' → ' + brl(d.total),
+      alteracao_solicitada: 'Vendedor pediu alteração: ' + (d.mensagem || ''), alteracao_resolvida: 'Alteração resolvida' + (d.resposta ? ': ' + d.resposta : ''),
+      reaberto: 'Reaberto (estava ' + (ROT[d.estava] || d.estava) + ')', cliente_vinculado: 'Cliente vinculado: ' + (d.cliente || '')}[ev.evento] || ev.evento;
+    return `<div class="ev"><span class="dim">${hora(ev.quando)}</span> · ${esc(txt)}${ev.usuario_nome ? ' <span class="dim">— ' + esc(ev.usuario_nome) + '</span>' : ''}</div>`;
+  }).join('');
+  document.getElementById('gaveta').innerHTML = `
+    <button class="btn-sm fechar" onclick="fechar()">Fechar</button>
+    <h3>Pedido #${p.id} <span class="badge ${COR[p.status]}">${ROT[p.status]}</span></h3>
+    ${estado.aviso ? `<div class="bloco" style="border-color:#fbbf24;background:rgba(251,191,36,.10)"><b>⚠ ${esc(estado.aviso)}</b>
+      <div style="margin-top:6px"><button class="btn-sm" onclick="estado.aviso=null;desenhar()">Conferi — continuar</button></div></div>` : ''}
+    <div class="dim">${hora(p.criado_em)} · ${esc(p.vendedor_nome || '')} · ${esc(estado.empresas[p.empresa] || '')}</div>
+    <div class="bloco"><h4>Cliente</h4>
+      <div><b>${esc(p.cliente_nome)}</b>${p.codcli ? ' <span class="dim">cód. ' + p.codcli + '</span>' : ' <span class="badge b-novo">cliente novo</span>'}</div>
+      ${cn ? `<div class="dim" style="margin-top:4px;line-height:1.6">
+        CNPJ/CPF <b style="color:var(--text)">${esc(cn.cnpj || '—')}</b>${cn.fantasia ? ' · ' + esc(cn.fantasia) : ''}<br>
+        ${[cn.endereco, cn.bairro, [cn.cidade, cn.uf].filter(Boolean).join('/'), cn.cep ? 'CEP ' + cn.cep : ''].filter(Boolean).map(esc).join(' · ') || 'Sem endereço'}<br>
+        Tel. ${esc(cn.telefone || '—')}${cn.email ? ' · ' + esc(cn.email) : ''}${cn.contato ? ' · Contato: ' + esc(cn.contato) : ''}
+        ${cn.situacao ? `<br>Receita: <b style="color:${cn.situacao.toUpperCase() === 'ATIVA' ? '#34d399' : '#f87171'}">${esc(cn.situacao)}</b>${cn.atividade ? ' · ' + esc(cn.atividade) : ''}` : ''}
+        ${cn.fonte ? `<br><span style="font-size:.72rem">Dados preenchidos pela ${esc(cn.fonte)} — confira antes de emitir.</span>` : ''}</div>` : ''}
+      ${!p.codcli ? blocoCadastroErp(p) : ''}
+      ${!p.codcli && op ? `<div class="linha" style="margin-top:8px"><input type="text" id="busca-cli" placeholder="Buscar na base depois de cadastrar no ERP" style="flex:1" oninput="buscarCli(this.value)"></div><div id="res-cli"></div>` : ''}
+    </div>
+    <div class="bloco"><h4>Itens</h4><table><thead><tr><th>Produto</th><th class="num">Qtd</th><th class="num">Preço</th>
+      <th class="num">Total</th><th class="num">${aberto && op ? 'Qtd faturada' : parcial && op ? 'Faturar agora' : (p.status === 'parcial' || p.status === 'faturado' ? 'Faturado' : '')}</th></tr></thead>
+      <tbody>${itens}</tbody></table>
+      <div style="margin-top:8px;text-align:right" class="dim">Subtotal ${brl(p.subtotal)}${p.desconto_avista ? ' · desconto à vista ' + brl(p.desconto_avista) : ''}${p.ipi ? ' · IPI ' + brl(p.ipi) : ''} · <b style="color:var(--text)">Total ${brl(p.total)}</b></div>
+      ${p.desconto_tabela ? `<div class="dim" style="text-align:right">Desconto sobre a tabela: ${brl(p.desconto_tabela)}</div>` : ''}
+      <div class="dim" style="margin-top:4px">Prazo: ${esc(p.prazo || '—')}${p.observacao ? ' · Obs.: ' + esc(p.observacao) : ''}</div>
+      <div style="margin-top:8px"><a class="btn-sm" href="/api/vendas/pedidos/${p.id}/pdf" target="_blank">PDF do pedido</a></div>
+    </div>
+    ${p.solicitacao ? `<div class="bloco" style="border-color:#f87171"><h4>Vendedor pediu alteração</h4>
+      <div>${esc(p.solicitacao)}</div>
+      ${op ? `<div class="dim" style="margin:6px 0">Para mudar um pedido faturado: cancele o faturamento (abaixo), o vendedor ajusta e você fatura de novo.</div>
+        <div class="linha"><input type="text" id="resposta" placeholder="Resposta ao vendedor (opcional)" style="flex:1">
+        <button class="btn" onclick="resolver()">Marcar como resolvida</button></div>` : ''}</div>` : ''}
+    ${aberto && op ? `<div class="bloco"><h4>Registrar a nota</h4>
+      ${sug ? `<div style="margin-bottom:8px">Notas do ERP para este cliente: ${sug}</div>` : ''}
+      ${p.status === 'a_faturar'
+        ? `<div style="margin-bottom:10px"><button class="btn" onclick="iniciar()">Iniciar faturamento</button>
+           <span class="dim">— avisa o vendedor que a nota está sendo emitida (ele deixa de poder editar)</span></div>`
+        : `<div style="margin-bottom:10px"><span class="badge b-parcial">emitindo a nota</span>
+           <button class="btn-sm" onclick="devolver()">Devolver para a fila</button></div>`}
+      <div class="linha"><input type="text" id="nf" placeholder="Número da NF (várias: 13350, 13351)" style="flex:1">
+        <button class="btn pri" onclick="faturar()">Faturar</button></div>
+      <div class="dim" style="margin-top:6px">Se faltou produto, ajuste a "Qtd faturada" dos itens: o pedido fica Faturado parcial e o restante pode ser faturado depois.</div>
+      <div class="linha" style="margin-top:14px"><input type="text" id="motivo" placeholder="Motivo do cancelamento" style="flex:1">
+        <button class="btn perigo" onclick="cancelar()">Cancelar pedido</button></div>
+      <div class="erro" id="erro"></div></div>` : ''}
+    ${parcial && op ? `<div class="bloco"><h4>Faturar o restante</h4>
+      <div class="dim" style="margin-bottom:6px">Já faturado: NF ${esc(p.nf || '')}. Ajuste "Faturar agora" nos itens e informe a nova nota.</div>
+      <div class="linha"><input type="text" id="nf" placeholder="Número da nova NF" style="flex:1">
+        <button class="btn pri" onclick="faturar()">Faturar restante</button></div></div>` : ''}
+    ${(p.status === 'faturado' || parcial) && op ? `<div class="bloco"><h4>Cancelar o faturamento</h4>
+      <div class="dim" style="margin-bottom:6px">NF ${esc(p.nf || '')} · ${hora(p.faturado_em)}. Use quando a nota foi cancelada (faltou item, valor errado…):
+        o pedido volta para A faturar, o vendedor pode ajustar e você fatura de novo com outra nota. Fica tudo no histórico.</div>
+      <div class="linha"><input type="text" id="motivoNf" placeholder="Motivo (ex.: NF 13350 cancelada — faltou item)" style="flex:1">
+        <button class="btn perigo" onclick="cancelarFaturamento()">Cancelar faturamento</button></div>
+      <div class="erro" id="erro"></div></div>` : ''}
+    ${p.status === 'cancelado' && op ? `<div class="bloco"><h4>Pedido cancelado</h4>
+      ${p.cancel_motivo ? `<div>Motivo: ${esc(p.cancel_motivo)}</div>` : ''}
+      <div style="margin-top:8px"><button class="btn" onclick="reativar()">Reativar (voltar para A faturar)</button></div>
+      <div class="erro" id="erro"></div></div>` : ''}
+    <div class="bloco"><h4>Histórico</h4>${eventos || '<span class="dim">—</span>'}</div>`;
+}
+
+// Cliente novo: os dados na ordem do cadastro do ERP, cada um com "copiar" — sem redigitar.
+// Quando ele aparece na carga do ERP (mesmo CNPJ/CPF), o pedido se liga sozinho ao cliente.
+function blocoCadastroErp(p) {
+  const cn = p.cliente_novo || {}, pre = p.pre_cadastro;
+  const doc = String(cn.cnpj || '').replace(/\D/g, '');
+  const campos = [['CNPJ/CPF', doc], ['Razão social', cn.nome], ['Nome fantasia', cn.fantasia], ['Endereço', cn.endereco],
+    ['Bairro', cn.bairro], ['Cidade', cn.cidade], ['UF', cn.uf], ['CEP', cn.cep], ['Telefone', cn.telefone],
+    ['E-mail', cn.email], ['Contato', cn.contato]].filter(([, v]) => v);
+  const status = !pre ? '' : pre.status === 'vinculado'
+    ? `<span class="badge b-ok">cadastrado no ERP em ${dia(pre.vinculado_em)}</span>`
+    : `<span class="badge b-aberto">aguardando cadastro no ERP</span>`;
+  return `<div style="margin-top:10px;border-top:1px dashed var(--border);padding-top:10px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:.85rem">Cadastrar no Athenas</b>${status}</div>
+    ${!doc ? '<div class="dim" style="margin:6px 0">Sem CNPJ/CPF: o vínculo automático não acontece — vincule à mão depois de cadastrar.</div>'
+      : '<div class="dim" style="margin:6px 0">Cadastre no Athenas com estes dados. Na próxima leitura do ERP o cliente entra na base e este pedido se liga a ele sozinho.</div>'}
+    ${campos.map(([r, v]) => `<div class="linha" style="justify-content:space-between;padding:3px 0;border-bottom:1px dashed var(--border)">
+      <span class="dim" style="min-width:110px">${r}</span><span style="flex:1">${esc(v)}</span>
+      <button class="btn-sm" onclick="copiar(this, ${esc(JSON.stringify(String(v)))})">copiar</button></div>`).join('')}
+  </div>`;
+}
+async function copiar(btn, txt) {
+  try { await navigator.clipboard.writeText(txt); } catch (e) {
+    const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+  }
+  const o = btn.textContent; btn.textContent = 'copiado ✓'; setTimeout(() => btn.textContent = o, 1200);
+}
+
+function usarNf(nf) { const i = document.getElementById('nf'); if (i) { i.value = nf; i.focus(); } }
+
+// Toda ação leva a VERSÃO do pedido que está na tela (atualizado_em). Se alguém mudou o pedido depois que
+// ela abriu (ex.: o vendedor editou enquanto a nota era emitida), o servidor recusa (409): a tela recarrega
+// com a versão nova e mostra o aviso — ninguém fatura um pedido que não viu.
+async function acao(url, body) {
+  const er = document.getElementById('erro'); if (er) er.textContent = '';
+  document.querySelectorAll('.gaveta .btn').forEach(b => b.disabled = true);
+  const corpo = Object.assign({versao: estado.ped.atualizado_em}, body || {});
+  try {
+    const r = await fetch(url, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(corpo)});
+    const j = await r.json().catch(() => ({ok: false, error: 'Resposta inválida do servidor'}));
+    if (r.status === 409 && j.alterado) {
+      estado.ped = Object.assign(j.pedido, {notas_sugeridas: estado.ped.notas_sugeridas || []});
+      estado.aviso = j.error; desenhar(); carregar(); return;
+    }
+    if (!r.ok || !j.ok) throw new Error(j.error || ('Erro ' + r.status));
+    estado.ped = Object.assign(j.pedido, {notas_sugeridas: []});
+    estado.aviso = null; desenhar(); carregar();
+  } catch (e) {
+    if (er) er.textContent = e.message;
+    document.querySelectorAll('.gaveta .btn').forEach(b => b.disabled = false);
+  }
+}
+
+// Com a gaveta aberta, confere a cada 20 s se o pedido mudou (aviso na hora, antes de ela tentar faturar).
+setInterval(async () => {
+  const p = estado.ped; if (!p || estado.aviso) return;
+  try {
+    const j = await api('/api/faturamento/pedidos/' + p.id);
+    if (estado.ped && estado.ped.id === p.id && j.pedido.atualizado_em !== p.atualizado_em) {
+      const ult = (j.pedido.eventos || []).slice(-1)[0] || {};
+      estado.aviso = `Este pedido acabou de ser alterado${ult.usuario_nome ? ' por ' + ult.usuario_nome : ''}${ult.quando ? ' às ' + hora(ult.quando).slice(-5) : ''}. A tela foi atualizada — confira itens e total.`;
+      estado.ped = j.pedido; desenhar();
+    }
+  } catch (e) { /* conferência é ajuda: sem rede, segue */ }
+}, 20000);
+
+function faturar() {
+  const qtds = {};
+  document.querySelectorAll('input.q').forEach(i => { qtds[i.dataset.item] = i.value === '' ? 0 : Number(i.value); });
+  acao(`/api/faturamento/pedidos/${estado.ped.id}/faturar`, {nf: document.getElementById('nf').value, qtds});
+}
+function cancelar() {
+  const m = document.getElementById('motivo').value;
+  if (!m.trim()) { document.getElementById('erro').textContent = 'Informe o motivo do cancelamento'; return; }
+  if (!confirm('Cancelar o pedido #' + estado.ped.id + '?')) return;
+  acao(`/api/faturamento/pedidos/${estado.ped.id}/cancelar`, {motivo: m});
+}
+function iniciar() { acao(`/api/faturamento/pedidos/${estado.ped.id}/iniciar`); }
+function devolver() { acao(`/api/faturamento/pedidos/${estado.ped.id}/devolver`); }
+function cancelarFaturamento() {
+  const m = document.getElementById('motivoNf').value;
+  if (!m.trim()) { document.getElementById('erro').textContent = 'Informe o motivo'; return; }
+  if (!confirm('Cancelar o faturamento do pedido #' + estado.ped.id + '? Ele volta para A faturar e a NF sai do pedido (fica no histórico).')) return;
+  acao(`/api/faturamento/pedidos/${estado.ped.id}/cancelar-faturamento`, {motivo: m});
+}
+function reativar() {
+  if (!confirm('Reativar o pedido #' + estado.ped.id + '?')) return;
+  acao(`/api/faturamento/pedidos/${estado.ped.id}/reativar`);
+}
+function resolver() {
+  const r = document.getElementById('resposta');
+  acao(`/api/faturamento/pedidos/${estado.ped.id}/resolver-solicitacao`, {resposta: r ? r.value : ''});
+}
+
+let tBusca;
+function buscarCli(q) {
+  clearTimeout(tBusca);
+  tBusca = setTimeout(async () => {
+    const box = document.getElementById('res-cli');
+    if (q.trim().length < 2) { box.innerHTML = ''; return; }
+    try {
+      const j = await api('/api/faturamento/clientes?q=' + encodeURIComponent(q));
+      box.innerHTML = j.clientes.map(c => `<div class="ev" style="cursor:pointer" onclick="vincular(${c.codcli}, this)">
+        ${esc(c.cliente)} <span class="dim">cód. ${c.codcli}</span></div>`).join('') || '<div class="dim">Nenhum cliente com esse nome.</div>';
+    } catch (e) { box.innerHTML = `<div class="erro">${esc(e.message)}</div>`; }
+  }, 250);
+}
+function vincular(codcli) {
+  if (!confirm('Vincular este pedido ao cliente da base?')) return;
+  acao(`/api/faturamento/pedidos/${estado.ped.id}/cliente`, {codcli});
+}
+
+carregarEmpresas().then(carregar);
+setInterval(() => { if (!estado.ped) carregar(); }, 60000);
+</script>
+</body>
+</html>

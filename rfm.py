@@ -23,19 +23,30 @@ SEGMENTOS_ORDEM = [
 STATUS_ORDEM = ['ok', 'normal', 'atencao', 'urgente']
 
 
+# Notas emitidas a até N dias da anterior são a MESMA reposição (pedido dividido em duas notas,
+# complemento). Sem juntar, o "compra a cada ~9 dias" aparecia para quem repõe a cada 20 (Sollis 25/11).
+JUNTAR_NOTAS_DIAS = 3
+
+
+def juntar_reposicoes(datas, janela=JUNTAR_NOTAS_DIAS):
+    """Datas ordenadas e sem repetição, com as que caem a até `janela` dias da reposição anterior
+    absorvidas por ela (vale a primeira data do grupo)."""
+    parsed = sorted({d if isinstance(d, date) else date.fromisoformat(str(d)[:10]) for d in datas})
+    out = []
+    for d in parsed:
+        if out and (d - out[-1]).days <= janela:
+            continue
+        out.append(d)
+    return out
+
+
 def ciclo_pessoal(datas):
-    """Mediana de intervalos entre compras consecutivas. Floor 7.
+    """Mediana de intervalos entre reposições (notas a até 3 dias juntas). Floor 7.
     Aceita lista de strings ISO (YYYY-MM-DD ou YYYY-MM-DDTHH:MM:SS) ou date objects.
-    Retorna None se < 2 datas distintas (sem como medir intervalo)."""
+    Retorna None se < 2 reposições (sem como medir intervalo)."""
     if not datas or len(datas) < 2:
         return None
-    parsed = []
-    for d in datas:
-        if isinstance(d, date):
-            parsed.append(d)
-        else:
-            parsed.append(date.fromisoformat(str(d)[:10]))
-    parsed.sort()
+    parsed = juntar_reposicoes(datas)
     intervalos = [(parsed[i + 1] - parsed[i]).days for i in range(len(parsed) - 1)]
     intervalos = [i for i in intervalos if i > 0]
     if not intervalos:

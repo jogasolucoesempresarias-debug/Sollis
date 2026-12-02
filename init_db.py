@@ -279,6 +279,11 @@ cur.execute("UPDATE multpel_users SET pode_parametrizar = true "
 if cur.rowcount:
     print(f"[OK] {admin_email} agora define as parametrizações oficiais.")
 
+# App do vendedor: pedido, itens, eventos e tabela de preços (DDL único em pedido.py).
+import pedido
+cur.execute(pedido.DDL)
+print("[OK] Tabelas do app do vendedor (pedido, preco_tabela) criadas/atualizadas.")
+
 conn.commit()
 cur.close()
 conn.close()

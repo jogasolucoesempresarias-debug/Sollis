@@ -267,14 +267,16 @@
   <div class="tables-2col">
     <!-- Top 10 departamentos por lucro (clique → clientes) -->
     <div class="table-card">
-      <h3 data-tip-key="Top 10 departamentos por lucro (12m)">Top 10 departamentos por lucro (12m) — clique para ver os clientes</h3>
+      <h3 data-tip-key="Top 10 departamentos por lucro (12m)">Top 10 departamentos por venda (12m) — clique para ver os clientes</h3>
       <div class="table-scroll">
         <table>
           <thead>
             <tr>
               <th>#</th>
               <th>Departamento</th>
-              <th class="num">Lucro 12m</th>
+              <th class="num">Venda 12m</th>
+              <th class="num">% da venda</th>
+              <th class="num">Clientes</th>
             </tr>
           </thead>
           <tbody id="tbodyDeptos"></tbody>
@@ -284,14 +286,15 @@
 
     <!-- Top 10 vendedores por lucro (escondido p/ vendedor) -->
     <div class="table-card hidden" id="cardVendedores">
-      <h3>Top 10 vendedores por lucro (12m)</h3>
+      <h3>Top 10 vendedores por venda (12m)</h3>
       <div class="table-scroll">
         <table>
           <thead>
             <tr>
               <th>#</th>
               <th>Vendedor</th>
-              <th class="num">Lucro 12m</th>
+              <th class="num">Venda 12m</th>
+              <th class="num">Clientes</th>
             </tr>
           </thead>
           <tbody id="tbodyVendedores"></tbody>
@@ -302,7 +305,7 @@
 
   <!-- Top clientes -->
   <div class="table-card">
-    <h3>Top 10 clientes por lucro (12m)</h3>
+    <h3>Top 10 clientes por venda (12m)</h3>
     <div class="table-scroll">
       <table>
         <thead>
@@ -540,7 +543,7 @@ let _deptoSort = { col: 'VendaCat', dir: 'desc' };  // ordenação ativa do pain
 async function loadTopDeptos() {
   const d = await fetchJSON(_comFiltro('/api/categorias'));
   const rows = (d.categorias || []).slice()
-    .sort((a, b) => (b.lucro || 0) - (a.lucro || 0))
+    .sort((a, b) => (b.venda || 0) - (a.venda || 0))   // Sollis: base sem custo → ranking por venda
     .slice(0, 10);
   _topDeptos = rows;
   const tbody = document.getElementById('tbodyDeptos');
@@ -548,10 +551,12 @@ async function loadTopDeptos() {
     <tr onclick="abrirDeptoPanel('${r.codepto == null ? 'null' : r.codepto}')">
       <td>${i+1}</td>
       <td>${r.nome || ('Depto ' + r.codepto)}</td>
-      <td class="num">${BRL.format(r.lucro || 0)}</td>
+      <td class="num">${BRL.format(r.venda || 0)}</td>
+      <td class="num">${PCT(r.share || 0)}</td>
+      <td class="num">${r.clientes_unicos || 0}</td>
     </tr>
   `).join('');
-  if (!rows.length) tbody.innerHTML = '<tr><td colspan="3" style="color:var(--text-dim)">Sem dados no escopo atual.</td></tr>';
+  if (!rows.length) tbody.innerHTML = '<tr><td colspan="5" style="color:var(--text-dim)">Sem dados no escopo atual.</td></tr>';
 }
 
 async function abrirDeptoPanel(codepto) {
@@ -559,7 +564,7 @@ async function abrirDeptoPanel(codepto) {
     || (codepto === 'null' && d.codepto == null));
   document.getElementById('depto_titulo').textContent = depto ? (depto.nome || ('Depto ' + codepto)) : 'Departamento';
   document.getElementById('depto_meta').textContent = depto
-    ? `Lucro ${BRL.format(depto.lucro || 0)} · Venda ${BRL.format(depto.venda || 0)}` : '';
+    ? `Venda ${BRL.format(depto.venda || 0)} · ${PCT(depto.share || 0)} da venda · ${NUM.format(depto.clientes_unicos || 0)} clientes` : '';
   document.getElementById('deptoPanel').classList.add('open');
   document.getElementById('backdropDepto').classList.add('show');
   const body = document.getElementById('depto_body');
@@ -626,16 +631,18 @@ async function loadTopVendedores() {
   // tipovend vazio = todos os tipos (R/E/I). Supervisor vê a equipe inteira (ex: telemarketing
   // é tipo 'E'); o Top 10 vira ranking real por lucro, sem travar em representantes.
   const d = await fetchJSON(_comFiltro('/api/vendedores?tipovend='));
-  const rows = (d.vendedores || []).slice(0, 10);  // já vem ordenado por lucro
+  // Sollis: base sem custo → ranking por venda (o endpoint ordena por lucro, que aqui é a própria venda)
+  const rows = (d.vendedores || []).slice().sort((a, b) => (b.venda_liq || 0) - (a.venda_liq || 0)).slice(0, 10);
   const tbody = document.getElementById('tbodyVendedores');
   tbody.innerHTML = rows.map((r, i) => `
     <tr>
       <td>${i+1}</td>
-      <td>${r.nome || ('RCA ' + r.codusur)} ${r.codusur ? '(' + r.codusur + ')' : ''}</td>
-      <td class="num">${BRL.format(r.lucro || 0)}</td>
+      <td>${r.nome || ('Vendedor ' + r.codusur)}</td>
+      <td class="num">${BRL.format(r.venda_liq || 0)}</td>
+      <td class="num">${r.clientes_unicos || 0}</td>
     </tr>
   `).join('');
-  if (!rows.length) tbody.innerHTML = '<tr><td colspan="3" style="color:var(--text-dim)">Sem vendedores no escopo atual.</td></tr>';
+  if (!rows.length) tbody.innerHTML = '<tr><td colspan="4" style="color:var(--text-dim)">Sem vendedores no escopo atual.</td></tr>';
 }
 
 let _vendedoresMap = {};  // populado por loadVendedoresMap() — usado em loadTop e Pareto
@@ -655,12 +662,12 @@ function nomeVendedor(codusur) {
 }
 
 let _topRows = [];  // clientes do Top 10 (pra reordenar sem refazer fetch)
-let _topSort = { col: 'Lucro12m', dir: 'desc' };  // ordenação ativa (default: maior lucro → menor)
+let _topSort = { col: 'Venda12m', dir: 'desc' };  // ordenação ativa (Sollis: base sem custo → maior venda)
 
 async function loadTop() {
-  const d = await fetchJSON(_comFiltro('/api/dashboard/top-clientes?metrica=lucro&limit=10'));
+  const d = await fetchJSON(_comFiltro('/api/dashboard/top-clientes?metrica=venda&limit=10'));
   _topRows = d.rows || [];
-  _topSort = { col: 'Lucro12m', dir: 'desc' };   // recarga sempre volta pro padrão
+  _topSort = { col: 'Venda12m', dir: 'desc' };   // recarga sempre volta pro padrão
   renderTop();
 }
 

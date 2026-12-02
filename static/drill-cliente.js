@@ -23,6 +23,7 @@
           <div>
             <h2 id="drill_nome">—</h2>
             <div class="meta-cli" id="drill_meta">—</div>
+            <a id="drill_cad" class="btn-sm" href="#" style="margin-top:8px;display:inline-block" hidden>Editar cadastro</a>
           </div>
           <button onclick="fecharDrill()" title="Fechar (ESC)">×</button>
         </div>
@@ -69,7 +70,10 @@
 
       document.getElementById('drill_nome').textContent = c.cliente || ('Cliente #' + c.codcli);
       document.getElementById('drill_meta').textContent =
-        `#${c.codcli} · ${c.cidade || '—'}/${c.uf || '—'} · RCA ${c.codusur || '—'} (${c.vendedor || '—'}) · ${c.telefone || '—'}`;
+        `#${c.codcli} · ${c.cidade || '—'}/${c.uf || '—'} · ${c.vendedor || 'Sem vendedor'} · ${c.telefone || '—'}`;
+      // atalho para a base de cadastro (corrigir telefone, WhatsApp, e-mail, endereço…)
+      const cad = document.getElementById('drill_cad');
+      if (cad) { cad.href = '/cadastros?cliente=' + encodeURIComponent(c.codcli); cad.hidden = false; }
 
       document.getElementById('drill_kv').innerHTML = `
         <div class="k">Última compra</div><div class="v">${c.ultima_compra || '—'}</div>
@@ -78,8 +82,9 @@
         <div class="k">Ciclo pessoal</div><div class="v">${c.ciclo_pessoal ? c.ciclo_pessoal + ' dias' : '—'}</div>
         <div class="k">Venda 12m</div><div class="v">${BRL2.format(c.venda_12m || 0)}</div>
         <div class="k">Média Venda 12m</div><div class="v">${BRL2.format((c.venda_12m || 0) / 12)}</div>
-        <div class="k">Lucro 12m</div><div class="v">${BRL2.format(c.lucro_12m || 0)}</div>
-        <div class="k">Lucro perdido proj.</div><div class="v" style="color:var(--red);">${BRL2.format(c.lucro_perdido_proj || 0)}</div>
+        <div class="k so-custo">Lucro 12m</div><div class="v so-custo">${BRL2.format(c.lucro_12m || 0)}</div>
+        <div class="k so-custo">Lucro perdido proj.</div><div class="v so-custo" style="color:var(--red);">${BRL2.format(c.lucro_perdido_proj || 0)}</div>
+        <div class="k so-com-sem-custo">Venda perdida proj.</div><div class="v so-com-sem-custo" style="color:var(--red);">${BRL2.format(c.receita_perdida_proj || 0)}</div>
         <div class="k">RFM</div><div class="v">R=${c.r} F=${c.f} M=${c.m}</div>
         <div class="k">Segmento</div><div class="v"><span class="badge b-${c.segmento}">${(window.NOME_SEG && NOME_SEG[c.segmento]) || _NOME_SEG_PT[c.segmento] || c.segmento}</span></div>
         <div class="k">Plano de ação</div><div class="v" id="drill_plano">—</div>
@@ -127,7 +132,7 @@
         return `
         <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);">
           <span ${sem_nome ? 'title="Departamento sem nome cadastrado no ERP"' : ''}>${nome}${sem_nome ? ' <span style="color:var(--text-dim);font-size:0.7rem;">(i)</span>' : ''}</span>
-          <span style="font-family:'JetBrains Mono',monospace;">${BRL.format(cat.VendaLiquida || 0)} · lucro ${BRL.format(cat.LucroTotal || 0)}</span>
+          <span style="font-family:'JetBrains Mono',monospace;">${BRL.format(cat.VendaLiquida || 0)}<span class="so-custo"> · lucro ${BRL.format(cat.LucroTotal || 0)}</span></span>
         </div>
         `;
       }).join('') || '<div style="color:var(--text-dim);">Sem dados de departamento.</div>';

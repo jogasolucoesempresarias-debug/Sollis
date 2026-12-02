@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Registro</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="/static/fetch-resiliente.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .top-bar { padding: 14px 26px; display: flex; justify-content: space-between; align-items: center;
+             gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: rgba(var(--surface-rgb), 0.7); }
+  .top-bar .brand { display: flex; align-items: center; gap: 12px; }
+  .top-bar .brand .mark { width: 36px; height: 36px; border-radius: 8px; }
+  .top-bar h1 { font-size: 1.3rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .meta { font-size: 0.74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+  .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn-sm { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+    font-family: 'DM Sans', sans-serif; font-weight: 500; font-size: 0.78rem; border-radius: 7px; cursor: pointer;
+    text-decoration: none; display: inline-block; }
+  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .container { max-width: 1400px; margin: 0 auto; padding: 24px 22px 60px; }
+  h2 { font-size: 1.3rem; margin-bottom: 4px; }
+  .sub { color: var(--text-dim); font-size: .85rem; margin-bottom: 16px; line-height: 1.5; }
+  .filtros { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin-bottom: 12px; }
+  .filtros label { display: block; font-size: .68rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+    color: var(--text-dim); margin-bottom: 4px; }
+  input, select { background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-family: inherit; font-size: .88rem; }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  .painel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: auto; max-height: 70vh; }
+  table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { position: sticky; top: 0; background: var(--surface); font-size: .68rem; letter-spacing: .05em; text-transform: uppercase;
+    color: var(--text-dim); font-family: 'JetBrains Mono', monospace; z-index: 1; }
+  td.q { white-space: nowrap; font-family: 'JetBrains Mono', monospace; font-size: .76rem; color: var(--text-dim); }
+  .ar { display: inline-block; padding: 2px 8px; border-radius: 10px; background: var(--surface2); font-size: .72rem; white-space: nowrap; }
+  .mud { word-break: break-word; max-width: 480px; }
+  .antes { color: var(--text-dim); text-decoration: line-through; }
+  .dim { color: var(--text-dim); }
+  .rod { margin-top: 8px; font-size: .78rem; color: var(--text-dim); }
+  .vazio { padding: 26px; text-align: center; color: var(--text-dim); }
+</style>
+</head>
+<body>
+<div class="top-bar" data-joga-header data-titulo="Registro"></div>
+<script src="/static/joga-header.js"></script>
+<div class="container">
+  <h2>Registro de alterações</h2>
+  <div class="sub">Quem mexeu em quê, de todas as áreas: preços, condições e regras, usuários, cadastro e vendedor dos
+    clientes, pedidos (envio, faturamento, cancelamento) e contatos registrados. "Ações no sistema" mostra toda
+    gravação feita (inclusive pelo app do vendedor), e "Acessos", as entradas no sistema.</div>
+  <div class="filtros">
+    <div><label>Área</label><select id="area"><option value="">Todas as alterações</option></select></div>
+    <div><label>De</label><input type="date" id="de"></div>
+    <div><label>Até</label><input type="date" id="ate"></div>
+    <div style="flex:1;min-width:220px"><label>Buscar (pessoa, cliente, pedido, campo…)</label><input id="q" style="width:100%" placeholder="ex.: nome da pessoa, cliente, preço, nº do pedido"></div>
+    <button class="btn-sm" id="csv">Baixar CSV</button>
+  </div>
+  <div class="painel"><table><thead><tr><th>Quando</th><th>Quem</th><th>Área</th><th>Em quê</th><th>O quê</th><th>Mudança</th><th>Motivo</th></tr></thead>
+    <tbody id="corpo"><tr><td colspan="7" class="vazio">Carregando…</td></tr></tbody></table></div>
+  <div class="rod" id="rod"></div>
+</div>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const hora = iso => iso ? new Date(iso).toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}) : '';
+let dados = [], areasOk = false, timerBusca = null;   // (não usar "t": o script do tema já declara)
+async function carregar() {
+  const p = new URLSearchParams({area: area.value, q: q.value.trim(), limit: 1000});
+  if (de.value) p.set('de', de.value);
+  if (ate.value) p.set('ate', ate.value);
+  corpo.innerHTML = '<tr><td colspan="7" class="vazio">Carregando…</td></tr>';
+  try {
+    const r = await fetch('/api/admin/registro?' + p, {credentials: 'same-origin'});
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Erro ' + r.status);
+    if (!areasOk) {
+      area.innerHTML += Object.entries(j.areas).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+      areasOk = true;
+    }
+    if (!de.value) de.value = j.de;
+    if (!ate.value) ate.value = j.ate;
+    dados = j.registros;
+    corpo.innerHTML = dados.length ? dados.map(x => `<tr><td class="q">${hora(x.quando)}</td><td>${esc(x.quem || '—')}</td>
+      <td><span class="ar">${esc(x.area)}</span></td><td>${esc(x.alvo || '')}</td><td>${esc(x.oque || '')}</td>
+      <td class="mud">${x.antes != null && x.antes !== '' ? `<span class="antes">${esc(x.antes)}</span> → ${x.depois != null && x.depois !== '' ? esc(x.depois) : '<span class="dim">(vazio)</span>'}` : esc(x.depois ?? '')}</td>
+      <td class="dim">${esc(x.motivo || '')}</td></tr>`).join('')
+      : '<tr><td colspan="7" class="vazio">Nada registrado nesse filtro.</td></tr>';
+    rod.textContent = `${dados.length} registro(s)${j.total > dados.length ? ' · mostrando os ' + dados.length + ' mais recentes' : ''} · ${j.de.split('-').reverse().join('/')} a ${j.ate.split('-').reverse().join('/')}`;
+  } catch (e) { corpo.innerHTML = `<tr><td colspan="7" class="vazio">${esc(e.message)}</td></tr>`; }
+}
+const area = document.getElementById('area'), de = document.getElementById('de'), ate = document.getElementById('ate'),
+      q = document.getElementById('q'), corpo = document.getElementById('corpo'), rod = document.getElementById('rod');
+area.onchange = de.onchange = ate.onchange = carregar;
+q.oninput = () => { clearTimeout(timerBusca); timerBusca = setTimeout(carregar, 400); };
+document.getElementById('csv').onclick = () => {
+  const cab = ['Quando', 'Quem', 'Área', 'Em quê', 'O quê', 'Antes', 'Depois', 'Motivo'];
+  const lin = dados.map(x => [hora(x.quando), x.quem, x.area, x.alvo, x.oque, x.antes, x.depois, x.motivo]
+    .map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(';'));
+  const blob = new Blob(['﻿' + [cab.join(';'), ...lin].join('\n')], {type: 'text/csv;charset=utf-8'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'registro.csv'; a.click();
+};
+carregar();
+</script>
+</body>
+</html>

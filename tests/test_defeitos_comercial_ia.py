@@ -72,6 +72,7 @@ def test_proximo_pedido_janela_padrao_e_ate_15_dias(client, usuario_admin, monke
             'recencia_dias': 10, 'frequencia_12m': 5, 'cliente': 'X', 'uf': 'ES', 'cidade': 'C'}
     carteira = [{**base, 'codcli': 1, 'dias_atraso': 142}, {**base, 'codcli': 2, 'dias_atraso': 10}]
     monkeypatch.setattr(server, '_carteira_no_escopo', lambda: carteira)
+    monkeypatch.setattr(server, '_clientes_com_pedido_aberto', lambda: set())  # independe do banco do app
     login_as(client, usuario_admin['email'], usuario_admin['senha'])
     d = client.get('/api/carteira/proximo-pedido').get_json()
     assert d['janela'] == 'vencido15'
@@ -99,3 +100,20 @@ def test_carteira_tira_o_generico_e_guarda_a_lista(monkeypatch, clean_redis):
     out = server._finalizar_carteira(clientes, 'teste:carteira')
     assert [c['codcli'] for c in out] == [7]
     assert server._cache_get('multpel:clientes_genericos:v1') == [1]
+
+
+def test_alerta_sem_custo_fala_de_venda_e_em_portugues(client, usuario_admin, monkeypatch, clean_redis):
+    """Sollis (SEM_CUSTO=1): lucro = venda seria número falso → o alerta fala de compras; nomes da Carteira."""
+    import server
+    monkeypatch.setenv('SEM_CUSTO', '1')
+    carteira = [
+        {'codcli': 1, 'codusur': 50, 'segmento': 'at_risk', 'venda_12m': 12000.0, 'receita_perdida_proj': 500.0},
+        {'codcli': 3, 'codusur': 50, 'segmento': 'champions', 'venda_12m': 90000.0, 'recencia_dias': 3},
+    ]
+    monkeypatch.setattr(server, '_carregar_carteira_full', lambda: carteira)
+    login_as(client, usuario_admin['email'], usuario_admin['senha'])
+    a = client.get('/api/vendedor/50/alertas').get_json()['alertas']
+    at = next(x for x in a if x['tipo'] == 'at_risk')
+    assert at['msg'].startswith('1 cliente Em Risco vale R$ 1.000/mês em compras') and 'lucro' not in at['msg']
+    ch = next(x for x in a if x['tipo'] == 'champions_top3')
+    assert 'Campeão' in ch['msg'] and 'Champions' not in ch['msg']

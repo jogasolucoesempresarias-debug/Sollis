@@ -170,7 +170,7 @@
   <!-- Charts -->
   <div class="charts-grid">
     <div class="chart-card">
-      <h3>Série 12m (Venda + Lucro)</h3>
+      <h3>Série 12m (Venda)</h3>
       <div class="chart-wrap"><canvas id="chartSerie"></canvas></div>
     </div>
     <div class="chart-card">
@@ -284,7 +284,7 @@ async function loadCockpit() {
   const ce = d.comparativo_equipe;
 
   // Header perfil
-  document.getElementById('p_nome').textContent = `${p.nome || '—'} · RCA ${p.codusur}`;
+  document.getElementById('p_nome').textContent = `${p.nome || '—'} · cód. ${p.codusur}`;
   document.getElementById('p_meta').innerHTML = `
     <span>Tipo: <strong>${p.tipo || '—'}</strong></span>
     <span>Supervisor: <strong>${p.supervisor_nome || (p.codsupervisor || '—')}</strong></span>
@@ -304,7 +304,7 @@ async function loadCockpit() {
   document.getElementById('k_lucro').textContent = BRL.format(k.lucro || 0);
   document.getElementById('k_rank').textContent = k.rank ? `#${k.rank} no ranking` : '';
   document.getElementById('k_carteira').textContent = `${NUM.format(c.cadastrados)} cad`;
-  document.getElementById('k_carteira_seg').textContent = `${NUM.format(c.positivados)} positivados · ${c.champions} Champions · ${c.at_risk} At Risk`;
+  document.getElementById('k_carteira_seg').textContent = `${NUM.format(c.positivados)} positivados · ${c.champions} Campeões · ${c.at_risk} Em Risco`;
   document.getElementById('k_pos').textContent = PCT(k.taxa_positivacao);
   if (k.positivacao_mes) {
     const m = String(k.positivacao_mes);
@@ -330,14 +330,21 @@ async function loadCockpit() {
 
 function renderRfm(c) {
   // c tem: cadastrados, positivados, champions, at_risk — vou mostrar só esses 2 + outros (resto)
-  const outros = c.cadastrados - c.champions - c.at_risk;
+  const outros = Math.max(0, c.cadastrados - c.champions - c.at_risk);
+  const valores = [c.champions, c.at_risk, outros];
+  const total = valores.reduce((a, b) => a + b, 0) || 1;
+  const pct = v => (v / total * 100).toFixed(1).replace('.', ',') + '%';
+  const nomes = ['Campeões', 'Em Risco', 'Outros'];
   drawChart('chartRfm', {
     type: 'doughnut',
     data: {
-      labels: ['Campeões', 'Em Risco', 'Outros'],
-      datasets: [{ data: [c.champions, c.at_risk, Math.max(0, outros)], backgroundColor: [COR_SEG.champions, COR_SEG.at_risk, '#475569'], borderWidth: 0 }]
+      // a % e a quantidade vão no próprio rótulo: a legenda já responde "quanto é cada fatia"
+      labels: nomes.map((n, i) => `${n} ${pct(valores[i])} (${valores[i]})`),
+      datasets: [{ data: valores, backgroundColor: [COR_SEG.champions, COR_SEG.at_risk, '#475569'], borderWidth: 0 }]
     },
-    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } } }
+    options: { responsive: true, maintainAspectRatio: false, plugins: {
+      legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+      tooltip: { callbacks: { label: ctx => ` ${nomes[ctx.dataIndex]}: ${ctx.parsed} clientes (${pct(ctx.parsed)})` } } } }
   });
 }
 

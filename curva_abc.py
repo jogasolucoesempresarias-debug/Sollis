@@ -39,8 +39,12 @@ def normalizar_periodo(tok):
 # Abaixo disto a curva é ruído: E-COMMERCE tinha 266 produtos e R$ 42 mil em 12m no BI real —
 # "curva A" de 5 itens não orienta ninguém. A tela avisa, não esconde (mesma política do
 # `lead_confiavel` do Compras: número com aviso, nunca número seco).
-AMOSTRA_MIN_PRODUTOS = 200
-AMOSTRA_MIN_VENDA = 100_000.0
+# Calibrado por cliente (.env): 200 itens / R$ 100 mil servem para distribuidor (Multpel, milhares de
+# SKUs); para fabricante com poucos produtos (Sollis: ~45 produtos, R$ 7 mi/ano) a curva de 45 itens É
+# a informação — o aviso ali dizia "não confiável" para a curva inteira da empresa. Padrão: o da Sollis.
+import os as _os
+AMOSTRA_MIN_PRODUTOS = int(_os.getenv('ABC_MIN_PRODUTOS', '10'))
+AMOSTRA_MIN_VENDA = float(_os.getenv('ABC_MIN_VENDA', '20000'))
 
 
 def margem_pct(lucro, venda):
@@ -113,7 +117,7 @@ def amostra_confiavel(itens, chave='venda', periodo=PERIODO_PADRAO):
     """(ok, motivo). Falso quando o escopo é pequeno demais para a curva significar algo.
     O piso de VENDA é de 12 meses e escala com a janela (6m = metade, mês atual = 1/12) — senão
     todo time cai na faixa amarela no dia 3 do mês. O piso de PRODUTOS não escala: um time de
-    verdade vende mais de 200 itens distintos num mês."""
+    verdade vende mais itens distintos do que o piso (ABC_MIN_PRODUTOS) num mês."""
     n = len(itens)
     venda = sum(i.get(chave) or 0 for i in itens if (i.get(chave) or 0) > 0)
     meses = PERIODOS[normalizar_periodo(periodo)]['meses']

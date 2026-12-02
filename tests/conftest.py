@@ -14,6 +14,17 @@ import pathlib
 # setdefault) para que o `.env` local de quem roda a suíte não mude o resultado.
 os.environ['DATA_SOURCE'] = 'powerbi'
 os.environ['MODULOS'] = 'comercial'
+# Os testes do modo Postgres foram escritos contra a base SINTÉTICA (joga_demo): códigos de vendedor,
+# cliente e datas dela. Sem fixar, o `.env` local apontaria para o banco com os dados reais do cliente,
+# e os testes passariam a ler dado real (e a falhar por não ser a base esperada).
+os.environ['ANALYTICS_DB_NAME'] = 'joga_demo'
+# A base sintética tem os códigos "técnicos" da Multpel (transferência etc.); na Sollis a lista é vazia.
+os.environ['VENDEDORES_TECNICOS'] = '999,900,4,272'
+# A base sintética TEM custo (lucro ≠ venda); na Sollis o padrão é sem custo (SEM_CUSTO=1).
+os.environ['SEM_CUSTO'] = '0'
+# Piso da Curva ABC da base sintética (distribuidor); na Sollis o padrão é 10 produtos / R$ 20 mil.
+os.environ['ABC_MIN_PRODUTOS'] = '200'
+os.environ['ABC_MIN_VENDA'] = '100000'
 
 import pytest
 import fakeredis

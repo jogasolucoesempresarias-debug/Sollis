@@ -75,16 +75,16 @@
     el.className = anchor.className || 'meta';
     el.style.opacity = '0.85';
     if (anchor.tagName === 'SPAN') el.style.marginLeft = '10px';
-    el.textContent = 'BI: —';
+    el.textContent = '';
     anchor.parentNode.insertBefore(el, anchor.nextSibling);
 
-    window.fetchJSON('/api/pbi/refresh').then(function (j) {
-      if (j && j.refresh && j.refresh.end_fmt) {
-        el.textContent = 'BI atualizado em ' + j.refresh.end_fmt +
-                         (j.refresh.in_progress ? ' · 🔄 atualizando' : '');
+    // Fonte Postgres (Sollis): até que dia vão as vendas carregadas e quando veio a carga do ERP.
+    window.fetchJSON('/api/dados/atualizacao').then(function (j) {
+      if (j && j.vendas_ate) {
+        el.textContent = 'Vendas até ' + j.vendas_ate + (j.erp_em ? ' · ERP lido em ' + j.erp_em : '');
       } else {
-        el.textContent = 'BI: atualização indisponível';
+        el.textContent = '';
       }
-    }).catch(function () { el.textContent = 'BI: —'; });
+    }).catch(function () { el.textContent = ''; });
   });
 })();
