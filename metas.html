@@ -69,8 +69,11 @@
 <script src="/static/joga-header.js"></script>
 
 <div class="container">
-  <h2>Metas por produto</h2>
-  <div class="sub" id="sub">Meta em quantidade por produto, da "Tabela de preços e metas". Projeção pelo ritmo dos dias úteis do mês.</div>
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+    <div><h2>Metas por produto</h2>
+    <div class="sub" id="sub">Meta em quantidade por produto: a da "Tabela de preços e metas", ajustável por vendedor e mês. Projeção pelo ritmo dos dias úteis do mês.</div></div>
+    <a href="/admin/equipe#metas" class="btn-sm" data-so-admin hidden style="text-decoration:none">✎ Lançar metas do mês</a>
+  </div>
   <div class="filtros">
     <div><label>Mês</label><select id="mes" onchange="carregar()"></select></div>
     <div id="boxVend"><label>Vendedor</label><select id="vend" onchange="carregar()"><option value="">Empresa (todos)</option></select></div>
@@ -131,7 +134,7 @@ async function carregar() {
     if (x.grupo !== grupo) { grupo = x.grupo; html += `<tr class="grupo"><td colspan="7">${esc(grupo || 'Sem grupo')}</td></tr>`; }
     const un = esc(x.unidade || '');
     html += `<tr class="${empresa && x.vendedores.length ? 'lin' : ''}" ${empresa && x.vendedores.length ? `onclick="abrir(${x.codprod})"` : ''}>
-      <td><b>${esc(x.descricao)}</b>${empresa && d.escopo === 'vendedor' ? `<div class="dim">${NUM(x.meta_por_vendedor)} ${un} por vendedor</div>` : ''}</td>
+      <td><b>${esc(x.descricao)}</b>${empresa && d.escopo === 'vendedor' ? `<div class="dim">${x.meta_por_vendedor == null ? 'meta ajustada por vendedor' : NUM(x.meta_por_vendedor) + ' ' + un + ' por vendedor'}</div>` : ''}</td>
       <td class="num">${x.meta == null ? '—' : NUM(x.meta) + ' ' + un}</td><td class="num">${NUM(x.realizado)} ${un}</td>
       <td style="min-width:180px">${barra(x.pct_realizado, x.pct_projecao)}</td>
       <td class="num ${classe(x.pct_projecao)}">${NUM(x.projecao)} ${un}</td>
@@ -140,7 +143,8 @@ async function carregar() {
   }
   document.getElementById('corpo').innerHTML = html || '<tr><td colspan="7" class="vazio">Nenhum produto com meta na tabela de preços.</td></tr>';
   document.getElementById('nota').innerHTML = d.escopo === 'vendedor'
-    ? `A meta da tabela é <b>por vendedor, por mês</b>. Na visão da empresa, a meta do produto = meta × ${d.vendedores_com_meta.length} vendedores com carteira. ` +
+    ? `A meta é <b>por vendedor, por mês</b>: a da tabela de preços, ou a ajustada para o vendedor no mês (Equipe e metas). ` +
+      `Na visão da empresa, a meta do produto = soma das metas dos ${d.vendedores_com_meta.length} vendedores que recebem meta. ` +
       `Clique num produto para ver cada vendedor. O traço na barra marca a projeção do mês.`
     : 'A meta da tabela é da empresa, por mês. O traço na barra marca a projeção do mês.';
 }
@@ -151,9 +155,9 @@ function abrir(codprod) {
   document.getElementById('gav').classList.add('aberta');
   document.getElementById('gaveta').innerHTML = `<button class="btn-sm fechar" onclick="fechar()">Fechar</button>
     <h3 style="font-size:1.15rem">${esc(x.descricao)}</h3>
-    <div class="dim">${rotMes(dados.anomes)} · meta ${NUM(x.meta_por_vendedor)} ${un} por vendedor · ${x.bateram} de ${x.vendedores.length} na meta</div>
-    <div class="painel" style="margin-top:14px"><table><thead><tr><th>Vendedor</th><th class="num">Realizado</th><th>Atingido</th><th class="num">Projeção</th></tr></thead><tbody>
-    ${x.vendedores.map(v => `<tr><td>${esc(v.nome)}</td><td class="num">${NUM(v.realizado)} ${un}</td>
+    <div class="dim">${rotMes(dados.anomes)} · ${x.meta_por_vendedor == null ? 'meta ajustada por vendedor' : 'meta ' + NUM(x.meta_por_vendedor) + ' ' + un + ' por vendedor'} · ${x.bateram} de ${x.vendedores.length} na meta</div>
+    <div class="painel" style="margin-top:14px"><table><thead><tr><th>Vendedor</th><th class="num">Meta</th><th class="num">Realizado</th><th>Atingido</th><th class="num">Projeção</th></tr></thead><tbody>
+    ${x.vendedores.map(v => `<tr><td>${esc(v.nome)}</td><td class="num">${NUM(v.meta)} ${un}</td><td class="num">${NUM(v.realizado)} ${un}</td>
       <td style="min-width:170px">${barra(v.pct_realizado, v.pct_projecao)}</td><td class="num ${classe(v.pct_projecao)}">${NUM(v.projecao)} ${un}</td></tr>`).join('')}
     </tbody></table></div>`;
 }

@@ -312,9 +312,34 @@ def _cobertura_coberto_dias():
 
 
 # ── Decorators de autenticação ──
+# Usuário desativado perde a sessão aberta NA HORA. Antes ela seguia viva (12h renovando a cada uso — e o
+# app do vendedor, aberto todo dia, nunca expirava): vendedor que saiu continuava vendo a carteira.
+_USUARIOS_OFF = 'multpel:usuarios_desativados'
+
+
+def _marcar_acesso(user_id, ativo):
+    try:
+        if ativo is False:
+            _R.sadd(_USUARIOS_OFF, int(user_id))
+        elif ativo:
+            _R.srem(_USUARIOS_OFF, int(user_id))
+    except (redis.RedisError, TypeError, ValueError) as e:
+        print(f"[acesso] marcar {user_id}: {e}")
+
+
+def _acesso_revogado():
+    uid = session.get('user_id')
+    try:
+        return bool(uid) and bool(_R.sismember(_USUARIOS_OFF, int(uid)))
+    except (redis.RedisError, TypeError, ValueError):
+        return False   # Redis fora: não derruba ninguém (o login continua checando `ativo`)
+
+
 def login_required(f):
     @functools.wraps(f)
     def decorated(*args, **kwargs):
+        if 'user_id' in session and _acesso_revogado():
+            session.clear()
         if 'user_id' not in session:
             if '/api/' in request.path:
                 return jsonify({'ok': False, 'error': 'Não autenticado'}), 401
@@ -330,6 +355,8 @@ def login_required(f):
 def admin_required(f):
     @functools.wraps(f)
     def decorated(*args, **kwargs):
+        if 'user_id' in session and _acesso_revogado():
+            session.clear()
         if 'user_id' not in session:
             return jsonify({'ok': False, 'error': 'Não autenticado'}), 401
         if session.get('role') != 'admin':
@@ -2252,7 +2279,10 @@ def api_dashboard_serie():
 
     if CONFIG['data_source'] == 'postgres':
         rows = provider_sql.serie_mensal(_rbac_sql(), *provider_sql.periodo_sql(periodo))
-        resp = {'ok': True, 'rows': rows}
+        hoje = provider_sql.hoje_analitico()
+        # mês em andamento (a base ainda não chegou ao fim dele): a tela marca com * em vez de parecer queda
+        parcial = hoje.year * 100 + hoje.month if (hoje + timedelta(days=1)).month == hoje.month else None
+        resp = {'ok': True, 'rows': rows, 'parcial': parcial}
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
 
@@ -9754,6 +9784,8 @@ def _foto_usuario(user_id):
 
 def _registrar_usuario(user_id, antes, depois, extra=None):
     """Grava no registro de alterações (alteracao_log, entidade 'usuario') o que mudou no usuário."""
+    if depois is not None:
+        _marcar_acesso(user_id, depois.get('ativo'))
     try:
         conn = get_db()
         try:
@@ -10892,7 +10924,8 @@ def _detalhe_legivel(det):
 
 _AREAS_REG = {'precos': 'Preços', 'condicoes': 'Condições', 'regras': 'Regras comerciais', 'usuarios': 'Usuários',
               'cadastro': 'Cadastro de cliente', 'vendedor': 'Vendedor do cliente', 'pedidos': 'Pedidos',
-              'contatos': 'Contatos e retornos', 'acessos': 'Acessos', 'acoes': 'Ações no sistema'}
+              'contatos': 'Contatos e retornos', 'equipe': 'Equipe de vendas', 'metas': 'Metas do mês',
+              'acessos': 'Acessos', 'acoes': 'Ações no sistema'}
 
 
 @app.route('/api/admin/registro')
@@ -10932,6 +10965,16 @@ def api_admin_registro():
                         SELECT p.excluido_em, u.nome, 'contatos', NULL, 'Registro de contato excluído', p.descricao, NULL, NULL, p.codcli
                         FROM cliente_plano p LEFT JOIN multpel_users u ON u.id = p.excluido_por
                         WHERE p.excluido_em IS NOT NULL AND p.excluido_em::date BETWEEN %s AND %s""", None),
+        # equipe e metas guardam o código do vendedor (o nome entra depois); codcli = NULL
+        'equipe': ("""SELECT em, usuario_nome, 'equipe', codusur::text, acao, NULL, detalhe, NULL, NULL
+                      FROM vendedor_cadastro_hist WHERE em::date BETWEEN %s AND %s""",
+                   "coalesce(usuario_nome,'')||' '||acao||' '||coalesce(detalhe,'')||' '||codusur::text"),
+        'metas': ("""SELECT em, usuario_nome, 'metas', codusur::text || '|' || codprod::text,
+                     'Meta de ' || substr(anomes::text, 5, 2) || '/' || substr(anomes::text, 1, 4),
+                     coalesce(CASE WHEN antes = 0 THEN '0' ELSE rtrim(rtrim(antes::text, '0'), '.') END, 'padrão da tabela'),
+                     coalesce(CASE WHEN depois = 0 THEN '0' ELSE rtrim(rtrim(depois::text, '0'), '.') END, 'padrão da tabela'), NULL, NULL
+                     FROM meta_mensal_hist WHERE em::date BETWEEN %s AND %s""",
+                  "coalesce(usuario_nome,'')||' '||codusur::text||' '||codprod::text"),
         'acessos': ("""SELECT l.acessado_em, coalesce(u.nome, l.parametros::text), 'acessos', NULL,
                        CASE l.rota WHEN 'login:sucesso' THEN 'Entrou' WHEN 'login:senha_incorreta' THEN 'Senha errada'
                          WHEN 'login:email_inexistente' THEN 'E-mail não cadastrado' ELSE replace(l.rota, 'login:', 'Login: ') END,
@@ -10946,19 +10989,21 @@ def api_admin_registro():
                   "coalesce(usuario_nome,'')||' '||rota||' '||coalesce(corpo::text,'')"),
     }
     quais = {'acessos': ['acessos'], 'acoes': ['acoes'], 'cadastro': ['cadastro'], 'vendedor': ['vendedor'],
-             'pedidos': ['pedidos'], 'contatos': ['contatos']}.get(area) or \
+             'pedidos': ['pedidos'], 'contatos': ['contatos'], 'equipe': ['equipe'], 'metas': ['metas']}.get(area) or \
         (['alteracao'] if area in ('precos', 'condicoes', 'regras', 'usuarios') else
-         ['alteracao', 'cadastro', 'vendedor', 'pedidos', 'contatos'])
+         ['alteracao', 'cadastro', 'vendedor', 'pedidos', 'contatos', 'equipe', 'metas'])
     linhas = []
     c = _db_app()
     try:
         com_mod.garantir_tabelas(c)
         dono_mod.garantir_tabelas(c)
+        equipe_mod.garantir_tabelas(c)
         with c.cursor() as cur:
             for f in quais:
                 sql, texto = fontes[f]
                 cur.execute("SELECT to_regclass(%s)", ({'alteracao': 'alteracao_log', 'cadastro': 'cliente_cadastro_hist',
                             'vendedor': 'cliente_vendedor_hist', 'pedidos': 'pedido_evento', 'contatos': 'cliente_plano',
+                            'equipe': 'vendedor_cadastro_hist', 'metas': 'meta_mensal_hist',
                             'acessos': 'multpel_log', 'acoes': 'registro_acao'}[f],))
                 if not cur.fetchone()[0]:
                     continue
@@ -10968,8 +11013,18 @@ def api_admin_registro():
                     args = [like] + args
                 cur.execute(f"SELECT * FROM ({sql}) t ORDER BY 1 DESC NULLS LAST LIMIT %s", args + [lim])
                 linhas += cur.fetchall()
+            pnomes = {}
+            if any(r[2] == 'metas' for r in linhas):
+                cur.execute("SELECT codprod::text, descricao FROM preco_tabela")
+                pnomes = dict(cur.fetchall())
     finally:
         c.close()
+    vnomes = {}
+    if any(r[2] in ('equipe', 'metas') for r in linhas):
+        try:   # nome do vendedor é só para leitura: sem o mapa, fica o código
+            vnomes = {k: (v or {}).get('nome') for k, v in (_carregar_vendedores_map() or {}).items()}
+        except Exception as e:  # noqa: BLE001
+            print(f"[registro] nomes de vendedor: {e}")
     if area in ('precos', 'condicoes', 'regras', 'usuarios'):
         linhas = [r for r in linhas if r[2] == area]
     # nome do cliente (cadastro, vendedor e contatos guardam só o código)
@@ -10986,6 +11041,11 @@ def api_admin_registro():
     for quando, quem, ar, alvo, oque, antes, depois, motivo, codcli in linhas:
         if codcli is not None:
             alvo = f"{nomes.get(codcli) or 'cliente'} (cód. {codcli})"
+        if ar == 'equipe':
+            alvo = f"{vnomes.get(alvo) or 'vendedor'} (cód. {alvo})"
+        if ar == 'metas':
+            cu, cp = (alvo or '|').split('|', 1)
+            alvo = f"{vnomes.get(cu) or 'vendedor ' + cu} · {pnomes.get(cp) or 'produto ' + cp}"
         if ar == 'cadastro':
             oque = cad_mod.ROTULOS.get(oque, oque)
         if ar == 'pedidos':
@@ -11021,6 +11081,7 @@ def api_admin_alteracoes():
 # muito abaixo dos ~1.370 L/mês vendidos). Escopo pela env METAS_ESCOPO=vendedor|empresa.
 # Projeção por dias úteis (calendario.ehdiameta), como o painel de Metas da Multpel (metas.py).
 import metas as metas_mod
+import equipe as equipe_mod
 
 
 def _metas_escopo():
@@ -11072,14 +11133,22 @@ def api_metas_produtos():
         vend_f = session['codusur']             # vendedor só vê a própria meta
     vend_f = int(vend_f) if vend_f not in (None, '', 'todos') else None
 
+    escopo = _metas_escopo()
     c = _db_app()
     try:
         with c.cursor() as cur:
-            cur.execute("SELECT codprod, descricao, grupo, meta FROM preco_tabela WHERE ativo AND meta IS NOT NULL AND meta > 0 "
+            cur.execute("SELECT codprod, descricao, grupo, meta FROM preco_tabela WHERE ativo "
                         "ORDER BY grupo NULLS LAST, descricao")
-            metas = [{'codprod': a, 'descricao': b, 'grupo': g, 'meta': float(m)} for a, b, g, m in cur.fetchall()]
+            produtos_tab = [{'codprod': a, 'descricao': b, 'grupo': g, 'meta': float(m) if m else 0.0}
+                            for a, b, g, m in cur.fetchall()]
+        # Meta padrão = a da tabela; o admin ajusta por vendedor e mês em "Equipe e metas" (equipe.py).
+        ajustes = equipe_mod.metas_do_mes(c, anomes) if escopo == 'vendedor' else {}
+        fora_meta = equipe_mod.fora_da_meta(c)
     finally:
         c.close()
+    padrao = {p['codprod']: p['meta'] for p in produtos_tab if p['meta'] > 0}
+    com_ajuste = {cp for (cu, cp), m in ajustes.items() if m > 0}
+    metas = [p for p in produtos_tab if p['meta'] > 0 or p['codprod'] in com_ajuste]
     vmap = _carregar_vendedores_map() or {}
     with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
         cur.execute("SELECT count(*) FILTER (WHERE ehdiameta = 'S'), "
@@ -11091,7 +11160,12 @@ def api_metas_produtos():
         cur.execute("SELECT DISTINCT codusur1 FROM pcclient WHERE codusur1 IS NOT NULL")
         vendedores = {v for (v,) in cur.fetchall() if v not in VENDEDORES_TECNICOS and v not in duplas}
         # dupla não tem meta própria; os membros têm (mesmo que não tenham carteira só deles)
-        vendedores = sorted(vendedores | ({m for ms in duplas.values() for m in ms} - set(VENDEDORES_TECNICOS)))
+        vendedores = vendedores | ({m for ms in duplas.values() for m in ms} - set(VENDEDORES_TECNICOS))
+        # vendedor cadastrado na plataforma (ainda sem carteira) também recebe meta; desativado e "fora da meta" não
+        cur.execute("SELECT codusur FROM pcusuari WHERE coalesce(bloqueio, 'N') <> 'S'")
+        ativos_base = {v for (v,) in cur.fetchall()}
+        cad_equipe = {cu for cu in ativos_base if cu in _vendedores_cadastrados_aqui()}
+        vendedores = sorted(((vendedores | cad_equipe) & ativos_base) - fora_meta - set(VENDEDORES_TECNICOS) - set(duplas))
         cur.execute("SELECT codprod, codusur, codfilial, numnota, sum(qt) FROM faturamento_vendas "
                     "WHERE codoper = 'S' AND dtsaida BETWEEN %s AND %s AND codprod = ANY(%s) "
                     "GROUP BY codprod, codusur, codfilial, numnota", (ini, fim, [m['codprod'] for m in metas]))
@@ -11107,23 +11181,32 @@ def api_metas_produtos():
         cur.execute("SELECT codprod, embalagem FROM pcprodut WHERE codprod = ANY(%s)", ([m['codprod'] for m in metas],))
         unidade = dict(cur.fetchall())
     dias_rest = max(0, dias_mes - dias_dec)
-    escopo = _metas_escopo()
-    n_vend = len(vendedores) if escopo == 'vendedor' else 1
     rows = []
     for m in metas:
-        r_prod = real.get(m['codprod'], {})
+        cp = m['codprod']
+        r_prod = real.get(cp, {})
+        meta_de = {v: equipe_mod.meta_efetiva(ajustes, padrao, v, cp) or 0.0 for v in vendedores}
         if vend_f is not None:
-            meta_v = m['meta'] if escopo == 'vendedor' else None
+            meta_v = (equipe_mod.meta_efetiva(ajustes, padrao, vend_f, cp) or None) \
+                if escopo == 'vendedor' and vend_f not in fora_meta else None
+            if escopo == 'vendedor' and not meta_v:
+                continue                       # produto sem meta para este vendedor no mês (ou ele está fora da meta)
             linha = metas_mod.linha_metrica(meta_v, r_prod.get(vend_f, 0.0), dias_mes, dias_dec, dias_rest)
         else:
-            linha = metas_mod.linha_metrica(m['meta'] * n_vend, sum(r_prod.values()), dias_mes, dias_dec, dias_rest)
+            meta_tot = sum(meta_de.values()) if escopo == 'vendedor' else m['meta']
+            linha = metas_mod.linha_metrica(meta_tot, sum(r_prod.values()), dias_mes, dias_dec, dias_rest)
         por_vend = []
         if vend_f is None and escopo == 'vendedor':
             for v in vendedores:
-                lv = metas_mod.linha_metrica(m['meta'], r_prod.get(v, 0.0), dias_mes, dias_dec, dias_rest)
+                if not meta_de[v]:
+                    continue                   # sem meta neste produto (ajustada para 0)
+                lv = metas_mod.linha_metrica(meta_de[v], r_prod.get(v, 0.0), dias_mes, dias_dec, dias_rest)
                 por_vend.append({'codusur': v, 'nome': (vmap.get(str(v)) or {}).get('nome') or f'Vendedor {v}', **lv})
             por_vend.sort(key=lambda x: -(x['pct_realizado'] or 0))
-        rows.append({**m, 'unidade': unidade.get(m['codprod']), **linha, 'meta_por_vendedor': m['meta'],
+        valores = {round(x, 3) for x in meta_de.values() if x}
+        rows.append({**m, 'unidade': unidade.get(cp), **linha,
+                     # meta igual para todos → o número; ajustada por vendedor → None (a tela diz "varia")
+                     'meta_por_vendedor': (valores.pop() if len(valores) == 1 else None) if escopo == 'vendedor' else m['meta'],
                      'bateram': sum(1 for x in por_vend if (x['pct_realizado'] or 0) >= 1),
                      'vendedores': por_vend})
     pcts = [r['pct_realizado'] for r in rows if r['pct_realizado'] is not None]
@@ -11133,7 +11216,7 @@ def api_metas_produtos():
         cur.execute("SELECT DISTINCT to_char(dtsaida, 'YYYYMM')::int FROM faturamento_vendas ORDER BY 1 DESC LIMIT 18")
         meses = [m for (m,) in cur.fetchall()]
     return jsonify({
-        'ok': True, 'anomes': anomes, 'meses': meses, 'escopo': escopo, 'codusur': vend_f,
+        'ok': True, 'anomes': anomes, 'meses': meses, 'escopo': escopo, 'codusur': vend_f, 'ajustada': bool(ajustes),
         'vendedor_nome': (vmap.get(str(vend_f)) or {}).get('nome') if vend_f else None,
         'vendedores_com_meta': [{'codusur': v, 'nome': (vmap.get(str(v)) or {}).get('nome') or f'Vendedor {v}'} for v in vendedores],
         'dias': {'mes': dias_mes, 'decorridos': dias_dec, 'restantes': dias_rest},
@@ -11142,6 +11225,263 @@ def api_metas_produtos():
                    'batidas': sum(1 for p in pcts if p >= 1), 'no_caminho': sum(1 for p in pprj if p >= 1)},
         'produtos': rows, 'vendas_ate': ref.isoformat(),
     })
+
+
+# ══════════════════════════ Equipe e metas (/admin/equipe, só admin) ══════════════════════════
+# Cadastrar vendedor novo, desativar quem saiu (com a carteira indo para quem entrou), tirar da meta e
+# lançar a meta do mês por vendedor. Tudo no banco do app, reaplicado pelas cargas (equipe.py).
+
+def _vendedores_cadastrados_aqui():
+    if 'equipe_cad' not in g:
+        try:
+            c = _db_app()
+            try:
+                g.equipe_cad = {cu for cu, v in equipe_mod.cadastro(c).items() if v['manual']}
+            finally:
+                c.close()
+        except Exception as e:  # noqa: BLE001
+            print(f"[equipe] cadastro: {e}")
+            g.equipe_cad = set()
+    return g.equipe_cad
+
+
+def _anomes_req():
+    ref = provider_sql.hoje_analitico()
+    try:
+        anomes = int(request.args.get('anomes') or (request.get_json(silent=True) or {}).get('anomes')
+                     or ref.year * 100 + ref.month)
+    except (TypeError, ValueError):
+        return None
+    return anomes if 200001 <= anomes <= 209912 and 1 <= anomes % 100 <= 12 else None
+
+
+@app.route('/admin/equipe')
+@admin_required
+def admin_equipe_page():
+    return send_from_directory('.', 'equipe.html')
+
+
+@app.route('/api/admin/equipe')
+@admin_required
+def api_admin_equipe():
+    """O time: quem está na base (planilha + cadastrados aqui), situação, carteira, venda e acesso ao sistema."""
+    from collections import defaultdict
+    c = _db_app()
+    try:
+        cad = equipe_mod.cadastro(c)
+        hist = equipe_mod.historico(c, 100)
+        with c.cursor() as cur:
+            cur.execute("SELECT id, nome, email, ativo, codusur FROM multpel_users WHERE codusur IS NOT NULL ORDER BY nome")
+            usuarios = defaultdict(list)
+            for uid, n, e, a, cu in cur.fetchall():
+                usuarios[cu].append({'id': uid, 'nome': n, 'email': e, 'ativo': bool(a)})
+    finally:
+        c.close()
+    duplas = _duplas()
+    ref = provider_sql.hoje_analitico()
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT codusur, nome, coalesce(bloqueio, 'N') FROM pcusuari")
+        base = cur.fetchall()
+        cur.execute("SELECT codusur1, count(*) FROM pcclient WHERE codusur1 IS NOT NULL GROUP BY 1")
+        carteira = dict(cur.fetchall())
+        cur.execute("""SELECT codusur, max(dtsaida),
+                              coalesce(sum(vlvenda) FILTER (WHERE codoper = 'S' AND dtsaida > %s), 0)
+                       FROM faturamento_vendas GROUP BY codusur""", (ref - timedelta(days=365),))
+        venda = {cu: (d, float(v or 0)) for cu, d, v in cur.fetchall()}
+    nomes = {cu: n for cu, n, _ in base}
+    rows = []
+    for cu, nome, bloq in base:
+        if cu in VENDEDORES_TECNICOS:
+            continue
+        info = cad.get(cu) or {}
+        ult, v12 = venda.get(cu, (None, 0.0))
+        rows.append({
+            'codusur': cu, 'nome': nome or f'Vendedor {cu}', 'ativo': bloq != 'S',
+            'tem_meta': info.get('tem_meta', True) and cu not in duplas, 'manual': bool(info.get('manual')),
+            'dupla': [nomes.get(m) or m for m in sorted(duplas[cu])] if cu in duplas else None,
+            'em_dupla': [nomes.get(d) or d for d, ms in duplas.items() if cu in ms],
+            'clientes': carteira.get(cu, 0), 'ultima_venda': ult.isoformat() if ult else None, 'venda_12m': v12,
+            'usuarios': usuarios.get(cu, []),
+        })
+    rows.sort(key=lambda r: (not r['ativo'], r['nome'].lower()))
+    for h in hist:
+        h['vendedor'] = nomes.get(h['codusur']) or f"Vendedor {h['codusur']}"
+    return jsonify({'ok': True, 'vendedores': rows, 'historico': hist, 'vendas_ate': ref.isoformat()})
+
+
+@app.route('/api/admin/equipe/vendedores', methods=['POST'])
+@admin_required
+def api_admin_equipe_criar():
+    body = request.get_json() or {}
+    c = _db_app()
+    try:
+        with provider_sql.analytics_conn() as ac:
+            cod = equipe_mod.criar(c, ac, body.get('nome'), _usuario_evento())
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    finally:
+        c.close()
+    _limpar_cache_analitico()
+    return jsonify({'ok': True, 'codusur': cod})
+
+
+@app.route('/api/admin/equipe/vendedores/<int:codusur>', methods=['PATCH'])
+@admin_required
+def api_admin_equipe_alterar(codusur):
+    """Ativar/desativar, pôr/tirar da meta. Ao desativar: `sucessor` recebe a carteira (troca de vendedor de
+    cada cliente, com histórico) e `bloquear_acesso` desativa o login dele no painel e no app."""
+    body = request.get_json() or {}
+    quem = _usuario_evento()
+    motivo = (body.get('motivo') or '').strip()[:300] or None
+    ativo = body.get('ativo')
+    sucessor = body.get('sucessor')
+    c = _db_app()
+    resumo = {'transferidos': 0, 'acessos_bloqueados': 0}
+    try:
+        with provider_sql.analytics_conn() as ac:
+            if ativo is False and sucessor not in (None, ''):
+                sucessor = int(sucessor)
+                if sucessor == codusur:
+                    return jsonify({'ok': False, 'error': 'Escolha outro vendedor para receber a carteira'}), 400
+                with ac.cursor() as cur:
+                    cur.execute("SELECT nome, coalesce(bloqueio, 'N') FROM pcusuari WHERE codusur = %s", (sucessor,))
+                    s = cur.fetchone()
+                    if not s or s[1] == 'S':
+                        return jsonify({'ok': False, 'error': 'Quem recebe a carteira precisa ser um vendedor ativo'}), 400
+                    cur.execute("SELECT nome FROM pcusuari WHERE codusur = %s", (codusur,))
+                    r = cur.fetchone()
+                    nome_de = r[0] if r else f'Vendedor {codusur}'
+                    cur.execute("SELECT codcli FROM pcclient WHERE codusur1 = %s ORDER BY codcli", (codusur,))
+                    clientes = [cc for (cc,) in cur.fetchall()]
+                why = f'Carteira de {nome_de} transferida para {s[0]} (vendedor desativado)' + (f' — {motivo}' if motivo else '')
+                for cc in clientes:
+                    if dono_mod.trocar(c, ac, cc, sucessor, quem, why):
+                        resumo['transferidos'] += 1
+                if resumo['transferidos']:
+                    equipe_mod.registrar(c, codusur, 'carteira transferida',
+                                         f"{resumo['transferidos']} cliente(s) para {s[0]}", quem)
+            mudou = equipe_mod.alterar(c, ac, codusur, quem, ativo=ativo, tem_meta=body.get('tem_meta'), motivo=motivo)
+    except LookupError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 404
+    except (TypeError, ValueError) as e:
+        c.rollback()
+        return jsonify({'ok': False, 'error': str(e) or 'Dados inválidos'}), 400
+    finally:
+        c.close()
+    if ativo is False and body.get('bloquear_acesso'):
+        conn = get_db()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM multpel_users WHERE codusur = %s AND ativo AND role = 'vendedor'", (codusur,))
+                ids = [u for (u,) in cur.fetchall() if u != session.get('user_id')]
+        finally:
+            conn.close()
+        for uid in ids:
+            antes = _foto_usuario(uid)
+            conn = get_db()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("UPDATE multpel_users SET ativo = false WHERE id = %s", (uid,))
+                conn.commit()
+            finally:
+                conn.close()
+            _registrar_usuario(uid, antes, _foto_usuario(uid))
+        resumo['acessos_bloqueados'] = len(ids)
+        if ids:
+            c = _db_app()
+            try:
+                equipe_mod.registrar(c, codusur, 'acesso bloqueado', f'{len(ids)} login(s) desativado(s)', quem)
+            finally:
+                c.close()
+    if mudou or resumo['transferidos']:
+        _limpar_cache_analitico()
+    return jsonify({'ok': True, 'mudou': mudou, **resumo})
+
+
+@app.route('/api/admin/equipe/metas')
+@admin_required
+def api_admin_equipe_metas():
+    """Grade de metas do mês: produtos × vendedores que recebem meta. Valor = ajuste do mês (ou vazio = padrão)."""
+    anomes = _anomes_req()
+    if not anomes:
+        return jsonify({'ok': False, 'error': 'Mês inválido'}), 400
+    c = _db_app()
+    try:
+        with c.cursor() as cur:
+            cur.execute("SELECT codprod, descricao, grupo, meta FROM preco_tabela WHERE ativo ORDER BY grupo NULLS LAST, descricao")
+            produtos = [{'codprod': a, 'descricao': b, 'grupo': g, 'padrao': float(m) if m else None}
+                        for a, b, g, m in cur.fetchall()]
+        ajustes = equipe_mod.metas_do_mes(c, anomes)
+        ano, mes = divmod(anomes, 100)
+        ant = (ano - 1) * 100 + 12 if mes == 1 else anomes - 1
+        n_ant = len(equipe_mod.metas_do_mes(c, ant))
+        hist = equipe_mod.historico_metas(c, anomes, 50)
+        fora_meta = equipe_mod.fora_da_meta(c)
+    finally:
+        c.close()
+    duplas = _duplas()
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT codusur, nome FROM pcusuari WHERE coalesce(bloqueio, 'N') <> 'S' ORDER BY nome")
+        base = cur.fetchall()
+        cur.execute("SELECT DISTINCT codusur1 FROM pcclient WHERE codusur1 IS NOT NULL")
+        com_carteira = {v for (v,) in cur.fetchall()}
+        cur.execute("SELECT codprod, embalagem FROM pcprodut")
+        unidade = dict(cur.fetchall())
+    membros = {m for ms in duplas.values() for m in ms}
+    vend = [{'codusur': cu, 'nome': n or f'Vendedor {cu}'} for cu, n in base
+            if cu not in VENDEDORES_TECNICOS and cu not in duplas and cu not in fora_meta
+            and (cu in com_carteira or cu in membros or cu in _vendedores_cadastrados_aqui())]
+    for p in produtos:
+        p['unidade'] = unidade.get(p['codprod'])
+    nomes_v = {v['codusur']: v['nome'] for v in vend}
+    nomes_p = {p['codprod']: p['descricao'] for p in produtos}
+    for h in hist:
+        h['vendedor'] = nomes_v.get(h['codusur']) or f"Vendedor {h['codusur']}"
+        h['produto'] = nomes_p.get(h['codprod']) or str(h['codprod'])
+    return jsonify({'ok': True, 'anomes': anomes, 'produtos': produtos, 'vendedores': vend,
+                    'ajustes': [{'codusur': cu, 'codprod': cp, 'meta': m} for (cu, cp), m in ajustes.items()],
+                    'anterior': {'anomes': ant, 'ajustes': n_ant}, 'historico': hist})
+
+
+@app.route('/api/admin/equipe/metas', methods=['PUT'])
+@admin_required
+def api_admin_equipe_metas_salvar():
+    body = request.get_json() or {}
+    anomes = _anomes_req()
+    if not anomes:
+        return jsonify({'ok': False, 'error': 'Mês inválido'}), 400
+    alt = body.get('alteracoes') or []
+    if not isinstance(alt, list) or len(alt) > 5000:
+        return jsonify({'ok': False, 'error': 'Alterações inválidas'}), 400
+    c = _db_app()
+    try:
+        n = equipe_mod.salvar_metas(c, anomes, alt, _usuario_evento())
+    except (KeyError, TypeError, ValueError) as e:
+        c.rollback()
+        return jsonify({'ok': False, 'error': str(e) if isinstance(e, ValueError) else 'Alterações inválidas'}), 400
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'alteradas': n})
+
+
+@app.route('/api/admin/equipe/metas/copiar', methods=['POST'])
+@admin_required
+def api_admin_equipe_metas_copiar():
+    """Os ajustes do mês `de` passam a valer no mês `anomes` (os que ele tinha são substituídos)."""
+    body = request.get_json() or {}
+    anomes = _anomes_req()
+    try:
+        de = int(body.get('de'))
+    except (TypeError, ValueError):
+        de = None
+    if not anomes or not de or de == anomes:
+        return jsonify({'ok': False, 'error': 'Mês inválido'}), 400
+    c = _db_app()
+    try:
+        n = equipe_mod.copiar_mes(c, de, anomes, _usuario_evento())
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'alteradas': n})
 
 
 # ══════════════════════════ Cadastro de clientes (/cadastros e app) ══════════════════════════
@@ -11338,7 +11678,8 @@ def api_cadastro_cliente(codcli):
                                  or cart[codcli].get('vendedor'), 'troca': troca},
                     'vendedor_hist': vhist, 'regua': regua, 'pode_trocar_vendedor': pode_trocar,
                     'vendedores': sorted(({'codusur': int(cu), 'nome': v.get('nome') or f'Vendedor {cu}'}
-                                          for cu, v in vmap.items()), key=lambda x: x['nome'].lower()) if pode_trocar else []})
+                                          for cu, v in vmap.items() if v.get('bloqueio') != 'S'),   # desativado não recebe
+                                         key=lambda x: x['nome'].lower()) if pode_trocar else []})
 
 
 def _pode_trocar_vendedor():
@@ -11371,6 +11712,8 @@ def api_cadastro_trocar_vendedor(codcli):
         codusur = int(body.get('codusur'))
     except (TypeError, ValueError):
         return jsonify({'ok': False, 'error': 'Escolha o vendedor'}), 400
+    if ((_carregar_vendedores_map() or {}).get(str(codusur)) or {}).get('bloqueio') == 'S':
+        return jsonify({'ok': False, 'error': 'Esse vendedor está desativado (Equipe e metas)'}), 400
     c = _db_app()
     try:
         with provider_sql.analytics_conn() as ac:
@@ -11682,6 +12025,41 @@ def _pode_operar_fila():
 
 def _usuario_evento():
     return {'id': session.get('user_id'), 'nome': session.get('nome')}
+
+
+@app.route('/pedidos')
+@login_required
+def pedidos_page():
+    return send_from_directory('.', 'pedidos.html')
+
+
+@app.route('/api/pedidos/analise')
+@login_required
+def api_pedidos_analise():
+    """Pedidos do app no período, para analisar: cartões, semanas, por vendedor, produtos e a lista.
+    Período pela data do PEDIDO (o "hoje" é o de hoje, não o da última venda carregada). Vendedor vê só os dele."""
+    from zoneinfo import ZoneInfo
+    periodo = _periodo_req('mes_atual')
+    hoje = datetime.now(ZoneInfo('America/Sao_Paulo')).date()
+    d0, d1 = provider_sql.periodo_sql(periodo, hoje=hoje)
+    cu = request.args.get('codusur')
+    try:
+        cu = int(cu) if cu not in (None, '') else None
+    except (TypeError, ValueError):
+        cu = None
+    meus = _meus_codusur() if _eh_vendedor() else None
+    emp = request.args.get('empresa')
+    c = _db_app()
+    try:
+        ped_mod.garantir_tabelas(c)
+        r = ped_mod.analise(c, d0, d1, codusur=cu, codusurs=meus, status=request.args.get('status') or None,
+                            empresa=int(emp) if emp and emp.isdigit() else None,
+                            q=(request.args.get('q') or '').strip() or None)
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'periodo': periodo, 'de': d0.isoformat(), 'ate': d1.isoformat(), **r,
+                    'meus': meus,   # vendedor: os códigos que ele enxerga (o filtro de vendedor da tela se ajusta)
+                    'pode_ver_fila': _pode_ver_fila(), 'pode_tirar': session.get('role') != 'viewer'})
 
 
 @app.route('/faturamento')

@@ -407,7 +407,10 @@ function vincular(codcli) {
   acao(`/api/faturamento/pedidos/${estado.ped.id}/cliente`, {codcli});
 }
 
-carregarEmpresas().then(carregar);
+carregarEmpresas().then(carregar).then(() => {   // ?pedido=123 (vindo da tela de Pedidos) abre a gaveta
+  const id = new URLSearchParams(location.search).get('pedido');
+  if (id && /^\d+$/.test(id)) abrir(Number(id));
+});
 setInterval(() => { if (!estado.ped) carregar(); }, 60000);
 </script>
 </body>

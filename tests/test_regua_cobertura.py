@@ -166,8 +166,8 @@ def test_vendedores_mostra_a_mesma_cobertura(pg, client, usuario_admin):
 
 def test_telas_descrevem_a_regua_unica():
     # os títulos da COBERTURA (o "Fora da base" segue "atendidos por ele" — é outra coisa, correta)
-    for arq, marca in (('vendedores.html', 'id="th_pos"'), ('vendedores.html', 'id="h_hist_pos"'),
-                       ('vendedor.html', 'id="l_pos"')):
+    # (o gráfico "Distribuição: cobertura da base" saiu da tela Vendedores em 12/2026: virou a positivação mês a mês)
+    for arq, marca in (('vendedores.html', 'id="th_pos"'), ('vendedor.html', 'id="l_pos"')):
         html = Path(arq).read_text(encoding='utf-8')
         linha = next(l for l in html.splitlines() if marca in l)
         assert 'qualquer vendedor' in linha and '60 dias' in linha and 'ELE atendeu' not in linha, (arq, marca)

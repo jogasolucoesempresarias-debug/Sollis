@@ -261,7 +261,7 @@
   <!-- Charts -->
   <div class="charts-grid">
     <div class="chart-card">
-      <h3>Série temporal — 12 meses</h3>
+      <h3 title="Linha tracejada = o mesmo mês do ano anterior · * mês em andamento">Venda mês a mês — últimos 12 meses</h3>
       <div class="chart-wrap"><canvas id="chartSerie"></canvas></div>
     </div>
     <div class="chart-card">
@@ -493,26 +493,33 @@ function drawChart(id, cfg) {
   _charts[id] = new Chart(document.getElementById(id), cfg);
 }
 
+// Últimos 12 meses com o mesmo mês do ano anterior tracejado (busca 24m) e o mês em andamento marcado com *.
 async function loadSerie() {
-  const d = await fetchJSON(_comFiltro('/api/dashboard/serie?periodo=12m'));
-  const rows = (d.rows || []).slice().sort((a,b) => (a.AnoMes||0) - (b.AnoMes||0));
+  const d = await fetchJSON(_comFiltro('/api/dashboard/serie?periodo=24m'));
+  const todos = (d.rows || []).slice().sort((a,b) => (a.AnoMes||0) - (b.AnoMes||0));
+  const porMes = Object.fromEntries(todos.map(r => [r.AnoMes, r]));
+  const rows = todos.slice(-12);
   const labels = rows.map(r => {
     const am = String(r.AnoMes || ''); // ex 202505
-    return MESES[parseInt(am.slice(4,6),10)] + '/' + am.slice(2,4);
+    return MESES[parseInt(am.slice(4,6),10)] + '/' + am.slice(2,4) + (r.AnoMes === d.parcial ? '*' : '');
   });
   drawChart('chartSerie', {
     type: 'line',
     data: {
       labels,
       datasets: [
-        { label: 'Venda Líquida', data: rows.map(r => r.VendaLiquida), borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.1)', tension: 0.3, yAxisID: 'y' },
+        { label: 'Venda Líquida', data: rows.map(r => r.VendaLiquida), borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.1)', tension: 0.3, yAxisID: 'y', fill: true },
+        { label: 'Mesmo mês do ano anterior', data: rows.map(r => (porMes[r.AnoMes - 100] || {}).VendaLiquida ?? null), borderColor: '#a78bfa',
+          borderDash: [6, 4], pointRadius: 2, tension: 0.3, spanGaps: true, yAxisID: 'y' },
         { label: 'Lucro Total',   data: rows.map(r => r.LucroTotal),   borderColor: '#34d399', backgroundColor: 'rgba(52,211,153,0.1)', tension: 0.3, yAxisID: 'y' },
       ]
     },
     options: {
       responsive: true, maintainAspectRatio: false,
-      plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + BRL.format(c.parsed.y) } } },
-      scales: { y: { ticks: { callback: v => BRL.format(v) } } }
+      plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: {
+        label: c => c.dataset.label + ': ' + (c.parsed.y == null ? '—' : BRL.format(c.parsed.y)),
+        footer: it => rows[it[0].dataIndex].AnoMes === d.parcial ? 'mês em andamento' : '' } } },
+      scales: { y: { beginAtZero: true, ticks: { callback: v => BRL.format(v) } } }
     }
   });
 }

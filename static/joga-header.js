@@ -22,23 +22,39 @@
   };
   const ROTULO_ADMIN = 'Administração';
 
-  // Menu do Comercial — fonte única. `perfis` limita quem enxerga o item.
-  const MENU = [
-    { href: '/', rotulo: 'Dashboard' },
-    { href: '/carteira', rotulo: 'Carteira' },
-    { href: '/metas', rotulo: 'Metas' },
-    { href: '/faturamento', rotulo: 'Faturamento', exceto: ['vendedor'] },
-    { href: '/cadastros', rotulo: 'Cadastros', exceto: ['vendedor'] },
-    { href: '/vendedores', rotulo: 'Vendedores', exceto: ['vendedor'] },
-    { href: '/categorias', rotulo: 'Categorias' },
-    { href: '/abc', rotulo: 'Curva ABC' },
-    { href: '/mix', rotulo: 'Mix' },
-    { href: '/radar', rotulo: 'Radar' },
-    { href: '/tendencias', rotulo: 'Tendências' },
-    { href: '/gerencial', rotulo: 'Gerencial' },
-    { href: '/recuperacao', rotulo: 'Recuperação' },
-    { href: '/evolucao', rotulo: 'Evolução' },
+  // Menu lateral — fonte única, em grupos. `exceto` esconde o item (e o grupo) de certos perfis;
+  // `soAdmin` nasce oculto e só aparece depois do /api/me confirmar admin. `comercial: false` =
+  // item administrativo, que não some quando a pessoa não tem a área Comercial.
+  const GRUPOS = [
+    { nome: 'Vendas', itens: [
+      { href: '/', rotulo: 'Dashboard', ic: '📊' },
+      { href: '/pedidos', rotulo: 'Pedidos', ic: '🛒' },
+      { href: '/metas', rotulo: 'Metas', ic: '🎯' },
+      { href: '/carteira', rotulo: 'Carteira', ic: '👥' },
+      { href: '/vendedores', rotulo: 'Vendedores', ic: '👔', exceto: ['vendedor'] },
+    ] },
+    { nome: 'Análises', itens: [
+      { href: '/categorias', rotulo: 'Categorias', ic: '🗂️' },
+      { href: '/abc', rotulo: 'Curva ABC', ic: '🔠' },
+      { href: '/mix', rotulo: 'Mix', ic: '🧩' },
+      { href: '/radar', rotulo: 'Radar', ic: '📡' },
+      { href: '/tendencias', rotulo: 'Tendências', ic: '📈' },
+      { href: '/gerencial', rotulo: 'Gerencial', ic: '🧭' },
+      { href: '/recuperacao', rotulo: 'Recuperação', ic: '♻️' },
+      { href: '/evolucao', rotulo: 'Evolução', ic: '📅' },
+    ] },
+    { nome: 'Operação', itens: [
+      { href: '/faturamento', rotulo: 'Faturamento', ic: '🧾', exceto: ['vendedor'] },
+      { href: '/cadastros', rotulo: 'Cadastros', ic: '📇', exceto: ['vendedor'] },
+    ] },
+    { nome: 'Administração', soAdmin: true, itens: [
+      { href: '/admin/equipe', rotulo: 'Equipe e metas', ic: '🤝', comercial: false },
+      { href: '/admin/comercial', rotulo: 'Preços e condições', ic: '💲', comercial: false },
+      { href: '/registro', rotulo: 'Registro', ic: '📜', comercial: false },
+      { href: '/admin', rotulo: 'Usuários e acessos', ic: '⚙️', comercial: false },
+    ] },
   ];
+  const CHAVE_RECOLHIDA = 'joga:nav:recolhida';
 
   const emCompras = () => location.pathname.startsWith('/estoque');
   const emAdmin = () => location.pathname === '/admin' || location.pathname.startsWith('/admin/');
@@ -54,7 +70,72 @@
      ele apareceria para TODO MUNDO: [hidden] do navegador é 'display:none', mas a página
      define '.btn-sm { display:inline-block }' — estilo de autor vence o do agente, com a mesma
      especificidade. Falha silenciosa clássica: nenhum erro, só UI de administração exposta. */
-  [data-joga-header] [hidden] { display: none !important; }
+  [data-joga-header] [hidden], .side-nav [hidden] { display: none !important; }
+
+  /* ── Menu lateral (mesmo desenho da Tabela Auditoria) ── */
+  :root { --nav-w: 228px; }
+  html.nav-recolhida { --nav-w: 60px; }
+  html.com-nav { background: var(--bg, #0a0e17); }
+  body.tem-sidebar { margin-left: var(--nav-w); transition: margin-left .18s ease; }
+  .side-nav { position: fixed; top: 0; left: 0; bottom: 0; width: var(--nav-w); box-sizing: border-box;
+    background: var(--surface, #111827); border-right: 1px solid var(--border, #1e293b);
+    padding: 14px 12px 12px; display: flex; flex-direction: column; gap: 2px;
+    overflow-y: auto; overflow-x: hidden; z-index: 900; transition: width .18s ease;
+    font-family: 'DM Sans', -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  .side-nav::-webkit-scrollbar { width: 6px; }
+  .side-nav::-webkit-scrollbar-thumb { background: var(--border, #1e293b); border-radius: 3px; }
+  .side-nav .topo { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 2px 12px; }
+  .side-nav .marca { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text, #e2e8f0); min-width: 0; }
+  .side-nav .marca img { width: 34px; height: 34px; display: block; flex-shrink: 0; }
+  .side-nav .marca .texto { display: flex; flex-direction: column; line-height: 1.1; white-space: nowrap; }
+  .side-nav .marca .texto b { font-size: 15px; font-weight: 700; letter-spacing: .3px; }
+  .side-nav .marca .texto small { font-size: 9.5px; color: var(--text-dim, #94a3b8); letter-spacing: 2px; text-transform: uppercase; }
+  .side-nav .recolher { flex-shrink: 0; width: 26px; height: 26px; border-radius: 7px; cursor: pointer;
+    background: transparent; border: 1px solid var(--border, #1e293b); color: var(--text-dim, #94a3b8);
+    font-size: 13px; line-height: 1; display: grid; place-items: center; padding: 0; }
+  .side-nav .recolher:hover { border-color: var(--accent, #38bdf8); color: var(--accent, #38bdf8); }
+  .side-nav .grupo { font-size: 9.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-mute, #64748b);
+    padding: 12px 9px 4px; white-space: nowrap; font-weight: 600; }
+  .side-nav .grupo-sep { display: none; height: 1px; background: var(--border, #1e293b); margin: 8px 6px; }
+  .side-nav a.item { display: flex; align-items: center; gap: 10px; padding: 7px 9px; border-radius: 8px;
+    color: var(--text-dim, #94a3b8); font-size: 13.5px; font-weight: 500; text-decoration: none;
+    white-space: nowrap; transition: background .15s, color .15s; }
+  .side-nav a.item .ic { width: 20px; text-align: center; font-size: 14px; flex-shrink: 0; }
+  .side-nav a.item:hover { background: var(--surface2, #1a2235); color: var(--text, #e2e8f0); }
+  .side-nav a.item.ativo { background: rgba(var(--accent-rgb, 56,189,248), .12); color: var(--accent, #38bdf8);
+    box-shadow: inset 2px 0 0 var(--accent, #38bdf8); }
+  .side-nav .espaco { flex: 1; min-height: 12px; }
+  .side-nav .rodape { border-top: 1px solid var(--border, #1e293b); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .side-nav .rodape .papel { font-size: 9.5px; text-transform: uppercase; letter-spacing: .6px; color: var(--accent, #38bdf8);
+    font-weight: 600; white-space: nowrap; }
+  .side-nav .rodape .quem { font-size: 12.5px; color: var(--text-dim, #94a3b8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .side-nav .rodape .linha { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .side-nav .rodape a.sair { font-size: 12px; color: var(--text-mute, #64748b); text-decoration: none; padding: 4px 0; white-space: nowrap; }
+  .side-nav .rodape a.sair:hover { color: var(--red, #f87171); }
+  .side-nav .tema-btn { padding: 3px 9px; font-size: .85rem; background: transparent; }
+  /* Recolhida: some o texto, não a navegação — o title de cada item vira a dica. */
+  html.nav-recolhida .side-nav { padding: 14px 8px 12px; }
+  html.nav-recolhida .side-nav .topo { flex-direction: column; gap: 10px; }
+  html.nav-recolhida .side-nav .marca .texto, html.nav-recolhida .side-nav .grupo,
+  html.nav-recolhida .side-nav a.item .rotulo, html.nav-recolhida .side-nav .rodape .quem,
+  html.nav-recolhida .side-nav .rodape .papel { display: none; }
+  html.nav-recolhida .side-nav a.item { justify-content: center; padding: 8px 4px; }
+  html.nav-recolhida .side-nav .grupo-sep:not([hidden]) { display: block; }
+  html.nav-recolhida .side-nav .rodape { align-items: center; }
+  html.nav-recolhida .side-nav .rodape .linha { flex-direction: column; }
+  /* Tela estreita: sempre a faixa de ícones, e o botão de recolher sai (não há o que abrir). */
+  @media (max-width: 900px) {
+    :root, html.nav-recolhida { --nav-w: 56px; }
+    .side-nav { padding: 12px 6px; }
+    .side-nav .topo { flex-direction: column; }
+    .side-nav .recolher, .side-nav .marca .texto, .side-nav .grupo, .side-nav a.item .rotulo,
+    .side-nav .rodape .quem, .side-nav .rodape .papel { display: none; }
+    .side-nav .grupo-sep:not([hidden]) { display: block; }
+    .side-nav a.item { justify-content: center; padding: 8px 4px; }
+    .side-nav .rodape { align-items: center; }
+    .side-nav .rodape .linha { flex-direction: column; }
+  }
+  @media print { .side-nav { display: none !important; } body.tem-sidebar { margin-left: 0 !important; } }
 
   .area-sw { position: relative; margin-left: 14px; }
   .area-sw__btn {
@@ -126,12 +207,97 @@
   // ocultos e são revelados depois do /api/me — nunca o contrário, para um erro de rede não
   // acabar exibindo link de administração para quem não é admin.
   // Item do menu da tela atual: o próprio caminho ou uma subpágina dele (/vendedor/11 → Vendedores).
+  // O item ativo é o de caminho mais específico: em /admin/comercial acende "Preços e condições",
+  // não "Usuários e acessos" (/admin).
   const SUBPAGINAS = { '/vendedores': ['/vendedor/'] };
-  function ativo(href, aqui) {
+  function hrefAtivo(aqui) {
     const limpa = s => (s.length > 1 ? s.replace(/\/+$/, '') : s);
-    const h = limpa(href), a = limpa(aqui);
-    if (h === a) return true;
-    return (SUBPAGINAS[h] || []).some(p => a.startsWith(p));
+    const a = limpa(aqui);
+    let melhor = null;
+    GRUPOS.forEach(g => g.itens.forEach(({ href }) => {
+      const h = limpa(href);
+      const casa = h === a || (h !== '/' && a.startsWith(h + '/')) || (SUBPAGINAS[h] || []).some(p => a.startsWith(p));
+      if (casa && (!melhor || h.length > melhor.length)) melhor = h;
+    }));
+    return melhor;
+  }
+
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function lerRecolhida() {
+    try { return localStorage.getItem(CHAVE_RECOLHIDA) === '1'; } catch (e) { return false; }
+  }
+
+  function alternarMenu() {
+    const rec = !document.documentElement.classList.contains('nav-recolhida');
+    document.documentElement.classList.toggle('nav-recolhida', rec);
+    try { localStorage.setItem(CHAVE_RECOLHIDA, rec ? '1' : '0'); } catch (e) { /* modo privado */ }
+    const b = document.querySelector('.side-nav .recolher');
+    if (b) { b.textContent = rec ? '»' : '«'; b.title = rec ? 'Mostrar menu' : 'Recolher menu'; }
+    // Gráficos e tabelas largas recalculam a largura no resize da janela.
+    window.dispatchEvent(new Event('resize'));
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 220);
+  }
+
+  // Menu lateral: nasce junto com o esqueleto (síncrono), para a página não pular de lugar.
+  function montarMenuLateral() {
+    if (document.querySelector('.side-nav')) return;
+    const rec = lerRecolhida();
+    document.documentElement.classList.add('com-nav');
+    document.documentElement.classList.toggle('nav-recolhida', rec);
+    const atual = hrefAtivo(location.pathname);
+
+    const item = i => {
+      const on = i.href === atual;
+      const attrs = [
+        `href="${i.href}"`, `class="item${on ? ' ativo' : ''}"`, `title="${esc(i.rotulo)}"`,
+        on ? 'aria-current="page"' : '',
+        i.comercial === false ? '' : `data-menu="${i.href}"`,
+        i.exceto ? `data-exceto="${i.exceto.join(',')}"` : '',
+      ].filter(Boolean).join(' ');
+      return `<a ${attrs}><span class="ic">${i.ic}</span><span class="rotulo">${esc(i.rotulo)}</span></a>`;
+    };
+    const grupo = g => {
+      const adm = g.soAdmin ? ' data-so-admin hidden' : '';
+      return `<div class="grupo"${adm}>${esc(g.nome)}</div><div class="grupo-sep"${adm}></div>` +
+        g.itens.map(i => (g.soAdmin ? item(i).replace('<a ', '<a data-so-admin hidden ') : item(i))).join('');
+    };
+
+    const nav = document.createElement('aside');
+    nav.className = 'side-nav';
+    nav.setAttribute('aria-label', 'Menu');
+    nav.innerHTML = `
+      <div class="topo">
+        <a class="marca" href="/" title="Início">
+          <img src="/static/joga-mark.svg" alt="JOGA">
+          <span class="texto"><b>JOGA</b><small>Analytics</small></span>
+        </a>
+        <button type="button" class="recolher" title="${rec ? 'Mostrar menu' : 'Recolher menu'}">${rec ? '»' : '«'}</button>
+      </div>
+      ${GRUPOS.map(grupo).join('')}
+      <div class="espaco"></div>
+      <div class="rodape">
+        <span class="papel"></span>
+        <span class="quem"></span>
+        <div class="linha"><span class="tema-slot"></span><a class="sair" href="/logout" title="Sair">Sair ⎋</a></div>
+      </div>`;
+    nav.querySelector('.recolher').addEventListener('click', alternarMenu);
+    document.body.insertBefore(nav, document.body.firstChild);
+    document.body.classList.add('tem-sidebar');
+  }
+
+  // Grupo cujo conteúdo todo ficou oculto (perfil sem acesso) não deixa título órfão.
+  function limparGrupos() {
+    document.querySelectorAll('.side-nav .grupo').forEach(t => {
+      const itens = [];
+      for (let el = t.nextElementSibling; el && !el.classList.contains('grupo'); el = el.nextElementSibling) {
+        if (el.matches('a.item')) itens.push(el);
+      }
+      const vazio = !itens.some(a => !a.hidden && a.style.display !== 'none');
+      t.style.display = vazio ? 'none' : '';
+      const sep = t.nextElementSibling;
+      if (sep && sep.classList.contains('grupo-sep')) sep.style.display = vazio ? 'none' : '';
+    });
   }
 
   function montarEsqueleto() {
@@ -139,26 +305,16 @@
     if (!barra) return null;
 
     const titulo = barra.getAttribute('data-titulo') || 'JOGA Analytics';
-    const aqui = location.pathname;
-    const itens = emAdmin() ? [] : MENU;   // Administração é neutra: não carrega o menu do Comercial
-
+    // A marca e a navegação moram no menu lateral; a barra do topo fica com o título da tela,
+    // a linha de informação (#userInfo, que as páginas preenchem) e o filtro de empresa.
     barra.innerHTML = `
       <div class="brand">
-        <div class="mark" style="background:none;overflow:hidden;padding:0"><img src="/static/joga-mark.svg" alt="JOGA" style="width:100%;height:100%;display:block"></div>
         <div>
-          <h1>${titulo}</h1>
+          <h1>${esc(titulo)}</h1>
           <div class="meta" id="userInfo"></div>
         </div>
-      </div>
-      <div class="nav">
-        ${itens.map(i => `<a href="${i.href}" class="btn-sm${ativo(i.href, aqui) ? ' active' : ''}" ${ativo(i.href, aqui) ? 'aria-current="page"' : ''}
-             data-menu="${i.href}" ${i.exceto ? `data-exceto="${i.exceto.join(',')}"` : ''}
-             >${i.rotulo}</a>`).join('')}
-        <a href="/admin/comercial" class="btn-sm${aqui.startsWith('/admin/comercial') ? ' active' : ''}" data-so-admin hidden>Preços e condições</a>
-        <a href="/registro" class="btn-sm${aqui.startsWith('/registro') ? ' active' : ''}" data-so-admin hidden>Registro</a>
-        <a href="/admin" class="btn-sm${emAdmin() && !aqui.startsWith('/admin/comercial') ? ' active' : ''}" data-so-admin hidden>Admin</a>
-        <a href="/logout" class="btn-sm">Sair</a>
       </div>`;
+    montarMenuLateral();
     return barra;
   }
 
@@ -279,10 +435,10 @@
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tema: novo }),
       }).catch(() => {});
     });
-    // Encaixa junto dos controles de conta: antes do "Sair" no menu, ou no bloco de conta do Compras.
-    const sairNav = document.querySelector('.nav a[href="/logout"]');
+    // Encaixa junto dos controles de conta: no rodapé do menu lateral, ou no bloco de conta do Compras.
+    const slot = document.querySelector('.side-nav .tema-slot');
     const conta = document.querySelector('.area-conta');
-    if (sairNav) sairNav.insertAdjacentElement('beforebegin', btn);
+    if (slot) slot.appendChild(btn);
     else if (conta) conta.insertBefore(btn, conta.firstChild);
     else (document.querySelector('.top-bar, .topbar') || document.body).appendChild(btn);
   }
@@ -309,6 +465,14 @@
     if (!temModulo || !temArea) {
       document.querySelectorAll('[data-menu]').forEach(a => { a.style.display = 'none'; });
     }
+
+    // Rodapé do menu lateral: quem está logado.
+    const PAPEL = { admin: 'Administrador', supervisor: 'Supervisor', vendedor: 'Vendedor', gerente: 'Gerente' };
+    const papel = document.querySelector('.side-nav .papel');
+    const quem = document.querySelector('.side-nav .quem');
+    if (papel) papel.textContent = '● ' + (PAPEL[me.role] || me.role || '');
+    if (quem) { quem.textContent = me.nome || me.email || ''; quem.title = quem.textContent; }
+    limparGrupos();
   }
 
   // ── Filtro de empresa (Sollis × Active) ──────────────────────────────────────────────────
@@ -379,8 +543,8 @@
         // (Pode haver 1 flip visível aqui — só quando os dois discordam; depois fica alinhado.)
         if (me.tema && me.tema !== temaAtual()) aplicarTema(me.tema);
         const efetivas = (me.areas || []).filter(a => AREAS[a]);
-        // Com 1 área não há troca a fazer — exceto no Admin, onde o seletor é a única saída.
-        if (efetivas.length < 2 && !emAdmin()) return;
+        // Com 1 área não há troca a fazer (o menu lateral já leva do Admin de volta ao painel).
+        if (efetivas.length < 2) return;
         montarSeletor(efetivas, me.role === 'admin');
       })
       .catch(() => { /* cabeçalho é acessório: falha não pode derrubar a página */ });

@@ -620,6 +620,86 @@ def completar_cliente(conn, pid, codcli, cliente_nome, usuario):
     conn.commit()
 
 
+def analise(conn, d0, d1, codusur=None, codusurs=None, status=None, empresa=None, q=None, limite=500):
+    """Pedidos do app no período (data do pedido, fuso de Brasília): cartões, semana a semana, por vendedor,
+    produtos mais pedidos e a lista. `codusurs` = escopo do vendedor logado (ele + duplas)."""
+    where = ["(p.criado_em AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN %s AND %s"]
+    args = [d0, d1]
+    if codusur is not None:
+        where.append("p.codusur = %s"); args.append(int(codusur))
+    if codusurs is not None:
+        where.append("p.codusur = ANY(%s)"); args.append([int(x) for x in codusurs])
+    if status == 'aberto':
+        where.append("p.status = ANY(%s)"); args.append(list(ABERTOS))
+    elif status == 'autorizacao':
+        where.append("p.autorizacao = 'pendente'")
+    elif status in STATUS:
+        where.append("p.status = %s"); args.append(status)
+    if empresa:
+        where.append("p.empresa = %s"); args.append(int(empresa))
+    if q:
+        q = q.strip()
+        if q.isdigit():   # número: o pedido ou a NF exatos ("1" não traz a NF 13350)
+            where.append("(p.id::text = %s OR %s = ANY(regexp_split_to_array(coalesce(p.nf, ''), '[^0-9]+')))")
+            args += [q, q.lstrip('0') or '0']
+        else:
+            where.append("(p.cliente_nome ILIKE %s OR coalesce(p.nf, '') ILIKE %s)")
+            args += [f'%{q}%', f'%{q}%']
+    w = " AND ".join(where)
+    with conn.cursor() as cur:
+        cur.execute(f"""SELECT count(*), coalesce(sum(total), 0),
+                count(*) FILTER (WHERE status IN ('faturado', 'parcial')),
+                coalesce(sum(total) FILTER (WHERE status IN ('faturado', 'parcial')), 0),
+                count(*) FILTER (WHERE status = ANY(%s)),
+                coalesce(sum(total) FILTER (WHERE status = ANY(%s)), 0),
+                count(*) FILTER (WHERE status = 'cancelado'),
+                coalesce(sum(total) FILTER (WHERE status = 'cancelado'), 0),
+                count(*) FILTER (WHERE autorizacao = 'pendente'),
+                avg(EXTRACT(EPOCH FROM (faturado_em - criado_em)) / 86400) FILTER (WHERE faturado_em IS NOT NULL),
+                coalesce(sum(desconto_tabela), 0), coalesce(sum(subtotal), 0),
+                count(DISTINCT coalesce(codcli::text, cliente_nome)), count(*) FILTER (WHERE codcli IS NULL)
+            FROM pedido p WHERE {w}""", [list(ABERTOS), list(ABERTOS)] + args)
+        (n, valor, n_fat, v_fat, n_ab, v_ab, n_canc, v_canc, n_aut, dias_fat, desc, sub, n_cli, n_novos) = cur.fetchone()
+        validos = n - n_canc
+        # valor = o que entrou de fato (cancelado fica no cartão próprio), como o gráfico semana a semana
+        kpis = {'pedidos': n, 'valor': float(valor - v_canc), 'ticket': float(valor - v_canc) / validos if validos else 0,
+                'faturados': n_fat, 'valor_faturado': float(v_fat), 'pct_faturado': n_fat / validos if validos else None,
+                'em_aberto': n_ab, 'valor_aberto': float(v_ab), 'cancelados': n_canc, 'valor_cancelado': float(v_canc),
+                'aguardando_autorizacao': n_aut, 'dias_ate_faturar': round(float(dias_fat), 1) if dias_fat is not None else None,
+                'desconto_tabela_pct': float(desc) / (float(sub) + float(desc)) if (sub or desc) else 0,
+                'clientes': n_cli, 'clientes_novos': n_novos}
+        cur.execute(f"""SELECT date_trunc('week', (p.criado_em AT TIME ZONE 'America/Sao_Paulo')::date)::date sem,
+                count(*), coalesce(sum(total) FILTER (WHERE status <> 'cancelado'), 0)
+            FROM pedido p WHERE {w} GROUP BY 1 ORDER BY 1""", args)
+        semanas = [{'semana': s.isoformat(), 'pedidos': c, 'valor': float(v)} for s, c, v in cur.fetchall()]
+        cur.execute(f"""SELECT p.codusur, max(p.vendedor_nome), count(*),
+                coalesce(sum(total) FILTER (WHERE status <> 'cancelado'), 0),
+                count(*) FILTER (WHERE status IN ('faturado', 'parcial')), count(*) FILTER (WHERE status = 'cancelado')
+            FROM pedido p WHERE {w} GROUP BY p.codusur ORDER BY 4 DESC""", args)
+        por_vendedor = [{'codusur': cu, 'vendedor': nm or '—', 'pedidos': c, 'valor': float(v), 'faturados': f,
+                         'cancelados': cn, 'ticket': float(v) / (c - cn) if c - cn else 0} for cu, nm, c, v, f, cn in cur.fetchall()]
+        cur.execute(f"""SELECT i.descricao, max(i.unidade), sum(i.qtd), sum(i.total), count(DISTINCT p.id)
+            FROM pedido p JOIN pedido_item i ON i.pedido_id = p.id WHERE {w} AND p.status <> 'cancelado'
+            GROUP BY i.descricao ORDER BY 4 DESC LIMIT 15""", args)
+        produtos = [{'descricao': d, 'unidade': u, 'qtd': float(qt), 'valor': float(v), 'pedidos': np}
+                    for d, u, qt, v, np in cur.fetchall()]
+        cur.execute(f"""SELECT p.id, p.criado_em, p.empresa, p.codcli, p.cliente_nome, p.codusur, p.vendedor_nome, p.prazo,
+                p.total, p.status, p.nf, p.autorizacao, p.solicitacao, p.faturado_em,
+                (SELECT count(*) FROM pedido_item i WHERE i.pedido_id = p.id)
+            FROM pedido p WHERE {w} ORDER BY p.criado_em DESC LIMIT %s""", args + [limite])
+        cols = ['id', 'criado_em', 'empresa', 'codcli', 'cliente_nome', 'codusur', 'vendedor_nome', 'prazo', 'total',
+                'status', 'nf', 'autorizacao', 'solicitacao', 'faturado_em', 'itens']
+        lista = []
+        for r in cur.fetchall():
+            d = dict(zip(cols, r))
+            d['total'] = float(d['total'])
+            d['criado_em'] = d['criado_em'].isoformat()
+            d['faturado_em'] = d['faturado_em'].isoformat() if d['faturado_em'] else None
+            d['status_rotulo'] = ROTULO_STATUS.get(d['status'], d['status'])
+            lista.append(d)
+    return {'kpis': kpis, 'semanas': semanas, 'por_vendedor': por_vendedor, 'produtos': produtos, 'lista': lista}
+
+
 def resumo_fila(conn):
     """Contagem e valor por status (para os cartões da fila)."""
     with conn.cursor() as cur:

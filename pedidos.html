@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Pedidos</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
+<script src="/static/fetch-resiliente.js"></script>
+<script src="/static/periodo.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<script src="/static/chart-tema.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .top-bar { padding: 14px 26px; display: flex; justify-content: space-between; align-items: center;
+             gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: rgba(var(--surface-rgb), 0.7); }
+  .top-bar .brand { display: flex; align-items: center; gap: 12px; }
+  .top-bar .brand .mark { width: 36px; height: 36px; border-radius: 8px; }
+  .top-bar h1 { font-size: 1.3rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .meta { font-size: 0.74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+  .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn-sm { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+    font-family: 'DM Sans', sans-serif; font-weight: 500; font-size: 0.78rem; border-radius: 7px; cursor: pointer;
+    text-decoration: none; display: inline-block; }
+  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .container { max-width: 1400px; margin: 0 auto; padding: 22px 22px 60px; }
+  .cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+  h2 { font-size: 1.3rem; margin-bottom: 4px; }
+  .sub { color: var(--text-dim); font-size: .85rem; line-height: 1.5; max-width: 760px; }
+  .btn-novo { background: var(--accent); color: #06121f; border: 0; border-radius: 9px; padding: 11px 18px; font: inherit;
+    font-weight: 700; cursor: pointer; text-decoration: none; white-space: nowrap; }
+  .filtros { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
+  .filtros label { display: block; font-size: .68rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+    color: var(--text-dim); margin-bottom: 4px; }
+  .filtros select, .filtros input { background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 9px; font: inherit; font-size: .84rem; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 12px 14px; }
+  .kpi .l { font-size: .66rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); }
+  .kpi .v { font-size: 1.35rem; font-weight: 700; margin: 4px 0 2px; font-family: 'JetBrains Mono', monospace; }
+  .kpi .s { font-size: .74rem; color: var(--text-dim); }
+  .kpi.alerta .v { color: var(--yellow); }
+  .grid2 { display: grid; grid-template-columns: 1.3fr 1fr; gap: 12px; margin-bottom: 14px; }
+  @media (max-width: 1000px) { .grid2 { grid-template-columns: 1fr; } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 12px 14px; }
+  .card h3 { font-size: .72rem; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 10px; }
+  .chart-wrap { height: 260px; position: relative; }
+  table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+  th, td { padding: 7px 9px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { font-size: .66rem; letter-spacing: .05em; text-transform: uppercase; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+  td.num, th.num { text-align: right; font-family: 'JetBrains Mono', monospace; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: var(--surface2); }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: .72rem; font-weight: 600; white-space: nowrap; }
+  .b-aberto { background: rgba(var(--yellow-rgb), .15); color: var(--yellow); }
+  .b-ok { background: rgba(var(--green-rgb), .15); color: var(--green); }
+  .b-parcial { background: rgba(var(--accent-rgb, 56,189,248), .15); color: var(--accent); }
+  .b-canc { background: rgba(var(--red-rgb), .15); color: var(--red); }
+  .dim { color: var(--text-dim); }
+  .vazio { padding: 22px; text-align: center; color: var(--text-dim); }
+  .scroll { max-height: 520px; overflow: auto; }
+</style>
+</head>
+<body>
+<div class="top-bar" data-joga-header data-titulo="Pedidos"></div>
+<script src="/static/joga-header.js"></script>
+<div class="container">
+  <div class="cab">
+    <div>
+      <h2>Pedidos</h2>
+      <div class="sub">Os pedidos tirados pelo app (ou daqui): quanto entrou, quanto já foi faturado, o que está parado e quem está
+        vendendo o quê. Clique num pedido para abrir no faturamento.</div>
+    </div>
+    <a class="btn-novo" id="btnNovo" href="/vendas/#/novo" target="_blank" rel="noopener" hidden>＋ Novo pedido</a>
+  </div>
+
+  <div class="filtros">
+    <div id="selPeriodoP"></div>
+    <div id="boxVend"><label>Vendedor</label><select id="fVend"><option value="">Todos</option></select></div>
+    <div><label>Situação</label><select id="fStatus">
+      <option value="">Todas</option><option value="aberto">Em aberto (a faturar)</option>
+      <option value="autorizacao">Aguardando autorização de preço</option><option value="faturado">Faturado</option>
+      <option value="parcial">Faturado parcial</option><option value="cancelado">Cancelado</option></select></div>
+    <div><label>Empresa</label><select id="fEmp"><option value="">Todas</option></select></div>
+    <div style="flex:1;min-width:200px"><label>Buscar (cliente, nº do pedido, NF)</label><input id="fQ" style="width:100%" placeholder="ex.: nome do cliente, 128, 13350"></div>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid2">
+    <div class="card"><h3>Semana a semana</h3><div class="chart-wrap"><canvas id="chSemana"></canvas>
+      <div class="vazio" id="semVazio" style="position:absolute;inset:0;display:none;place-items:center">Sem pedidos no período.</div></div></div>
+    <div class="card"><h3>Por vendedor</h3><div class="scroll" style="max-height:260px"><table>
+      <thead><tr><th>Vendedor</th><th class="num">Pedidos</th><th class="num">Valor</th><th class="num">Ticket</th><th class="num">Faturados</th></tr></thead>
+      <tbody id="tVend"></tbody></table></div></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><h3 id="hLista">Pedidos</h3><div class="scroll"><table>
+      <thead><tr><th>#</th><th>Data</th><th>Cliente</th><th>Vendedor</th><th class="num">Itens</th><th class="num">Total</th><th>Situação</th><th>NF</th></tr></thead>
+      <tbody id="tLista"><tr><td colspan="8" class="vazio">Carregando…</td></tr></tbody></table></div></div>
+    <div class="card"><h3>Produtos mais pedidos</h3><div class="scroll"><table>
+      <thead><tr><th>Produto</th><th class="num">Qtd</th><th class="num">Valor</th><th class="num">Pedidos</th></tr></thead>
+      <tbody id="tProd"></tbody></table></div></div>
+  </div>
+</div>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const BRL = v => (Number(v) || 0).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL', maximumFractionDigits: 0});
+const BRL2 = v => (Number(v) || 0).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+const NUM = v => (Number(v) || 0).toLocaleString('pt-BR', {maximumFractionDigits: 1});
+const PCT = v => v == null ? '—' : (v * 100).toLocaleString('pt-BR', {maximumFractionDigits: 1}) + '%';
+const dataBR = iso => iso ? new Date(iso).toLocaleDateString('pt-BR') : '';
+const COR = {a_faturar: 'b-aberto', em_faturamento: 'b-parcial', faturado: 'b-ok', parcial: 'b-parcial', cancelado: 'b-canc'};
+let grafico = null, vendCarregados = false, podeFila = false, timer = null;
+
+async function carregar() {
+  const p = new URLSearchParams({periodo: Periodo.valor('pedidos')});
+  const v = document.getElementById('fVend').value, st = document.getElementById('fStatus').value,
+        e = document.getElementById('fEmp').value, q = document.getElementById('fQ').value.trim();
+  if (v) p.set('codusur', v); if (st) p.set('status', st); if (e) p.set('empresa', e); if (q) p.set('q', q);
+  let d;
+  try { d = await fetchJSON('/api/pedidos/analise?' + p); }
+  catch (err) { document.getElementById('tLista').innerHTML = `<tr><td colspan="8" class="vazio">${esc(err.message || err)}</td></tr>`; return; }
+  podeFila = d.pode_ver_fila;
+  ajustarFiltroVendedor(d.meus);
+  document.getElementById('btnNovo').hidden = !d.pode_tirar;
+  const k = d.kpis;
+  const card = (l, v, s, cls) => `<div class="kpi ${cls || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s || '&nbsp;'}</div></div>`;
+  document.getElementById('kpis').innerHTML =
+    card('Pedidos', NUM(k.pedidos), `${NUM(k.clientes)} clientes${k.clientes_novos ? ' · ' + k.clientes_novos + ' cliente(s) novo(s)' : ''}`) +
+    card('Valor pedido', BRL(k.valor), 'sem cancelados · ticket médio ' + BRL(k.ticket)) +
+    card('Faturado', BRL(k.valor_faturado), `${NUM(k.faturados)} pedidos · ${PCT(k.pct_faturado)} do que entrou`) +
+    card('Em aberto', BRL(k.valor_aberto), `${NUM(k.em_aberto)} pedido(s) a faturar`, k.em_aberto ? 'alerta' : '') +
+    card('Aguardando autorização', NUM(k.aguardando_autorizacao), 'preço abaixo do limite de comissão', k.aguardando_autorizacao ? 'alerta' : '') +
+    card('Cancelados', NUM(k.cancelados), BRL(k.valor_cancelado)) +
+    card('Tempo até faturar', k.dias_ate_faturar == null ? '—' : NUM(k.dias_ate_faturar) + ' d', 'média do pedido à nota') +
+    card('Desconto sobre a tabela', PCT(k.desconto_tabela_pct), 'nos itens com preço abaixo da tabela');
+  // semanas
+  const lab = d.semanas.map(s => 'sem. ' + s.semana.slice(8, 10) + '/' + s.semana.slice(5, 7));
+  if (grafico) { grafico.destroy(); grafico = null; }
+  const temPedido = d.semanas.some(s => s.pedidos);
+  document.getElementById('semVazio').style.display = temPedido ? 'none' : 'grid';
+  document.getElementById('chSemana').style.visibility = temPedido ? '' : 'hidden';
+  if (temPedido) grafico = new Chart(document.getElementById('chSemana'), {
+    type: 'bar',
+    data: { labels: lab, datasets: [
+      { type: 'bar', label: 'Valor (sem cancelados)', data: d.semanas.map(s => s.valor), backgroundColor: '#38bdf8', yAxisID: 'y', order: 2 },
+      { type: 'line', label: 'Pedidos', data: d.semanas.map(s => s.pedidos), borderColor: '#a78bfa', yAxisID: 'y1', tension: .3, order: 1 },
+    ]},
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } },
+      scales: { y: { beginAtZero: true, ticks: { callback: v => BRL(v) } }, y1: { beginAtZero: true, position: 'right', grid: { display: false }, ticks: { precision: 0 } } } }
+  });
+  // por vendedor (e o filtro de vendedor, na 1ª carga)
+  document.getElementById('tVend').innerHTML = d.por_vendedor.length ? d.por_vendedor.map(v =>
+    `<tr><td>${esc(v.vendedor)}</td><td class="num">${v.pedidos}</td><td class="num">${BRL(v.valor)}</td><td class="num">${BRL(v.ticket)}</td><td class="num">${v.faturados}</td></tr>`).join('')
+    : '<tr><td colspan="5" class="vazio">Sem pedidos no período.</td></tr>';
+  // produtos
+  document.getElementById('tProd').innerHTML = d.produtos.length ? d.produtos.map(p =>
+    `<tr><td>${esc(p.descricao)}</td><td class="num">${NUM(p.qtd)} ${esc(p.unidade || '')}</td><td class="num">${BRL(p.valor)}</td><td class="num">${p.pedidos}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="vazio">—</td></tr>';
+  // lista
+  document.getElementById('hLista').textContent = `Pedidos (${d.lista.length}${d.lista.length >= 500 ? '+' : ''}) · ${Periodo.rotulo('pedidos')}`;
+  document.getElementById('tLista').innerHTML = d.lista.length ? d.lista.map(x =>
+    `<tr class="click" data-id="${x.id}"><td class="dim">${x.id}</td><td>${dataBR(x.criado_em)}</td><td>${esc(x.cliente_nome)}${x.codcli ? '' : ' <span class="badge b-aberto">novo</span>'}</td>
+      <td>${esc(x.vendedor_nome || '')}</td><td class="num">${x.itens}</td><td class="num">${BRL2(x.total)}</td>
+      <td><span class="badge ${COR[x.status] || ''}">${esc(x.status_rotulo)}</span>${x.autorizacao === 'pendente' ? ' <span class="badge b-canc">aguardando autorização</span>' : ''}${x.solicitacao ? ' <span class="badge b-canc">alteração pedida</span>' : ''}</td>
+      <td class="dim">${esc(x.nf || '')}</td></tr>`).join('')
+    : '<tr><td colspan="8" class="vazio">Nenhum pedido nesse filtro.</td></tr>';
+  document.querySelectorAll('#tLista tr[data-id]').forEach(tr => tr.onclick = () => {
+    const id = tr.dataset.id;
+    window.open(podeFila ? '/faturamento?pedido=' + id : '/vendas/#/p/' + id, podeFila ? '_self' : '_blank');
+  });
+}
+
+// Vendedor só enxerga os próprios pedidos: o filtro some (ou, em dupla, fica só com os códigos dele).
+function ajustarFiltroVendedor(meus) {
+  if (!Array.isArray(meus)) return;
+  const sel = document.getElementById('fVend');
+  if (meus.length <= 1) { document.getElementById('boxVend').hidden = true; return; }
+  [...sel.options].forEach(o => { if (o.value && !meus.includes(Number(o.value))) o.remove(); });
+}
+
+async function filtrosIniciais() {
+  try {
+    const vm = await fetchJSON('/api/_internal/vendedores-map');
+    const m = vm.vendedores || vm.map || vm;
+    const opts = Object.entries(m).filter(([k, v]) => v && v.nome).sort((a, b) => a[1].nome.localeCompare(b[1].nome));
+    document.getElementById('fVend').innerHTML += opts.map(([k, v]) => `<option value="${k}">${esc(v.nome)}</option>`).join('');
+  } catch (e) { /* sem lista: o filtro fica só com "Todos" */ }
+  try {
+    const cfg = await fetchJSON('/api/vendas/config');
+    document.getElementById('fEmp').innerHTML += (cfg.empresas || []).map(e => `<option value="${e.codigo}">${esc(e.nome)}</option>`).join('');
+  } catch (e) { /* idem */ }
+}
+
+Periodo.montar(document.getElementById('selPeriodoP'), {
+  chave: 'pedidos', padrao: 'mes_atual', opcoes: ['mes_atual', 'mes_anterior', '3m', '6m', 'ytd', '12m', 'custom'],
+  aoMudar: carregar,
+});
+['fVend', 'fStatus', 'fEmp'].forEach(id => document.getElementById(id).onchange = carregar);
+document.getElementById('fQ').oninput = () => { clearTimeout(timer); timer = setTimeout(carregar, 400); };
+filtrosIniciais().then(carregar);
+</script>
+</body>
+</html>

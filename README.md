@@ -51,25 +51,36 @@ plataforma garante que nada seja redigitado e que tudo se ligue sozinho na leitu
 
 ## 2. Telas
 
+Menu **lateral** em grupos (Vendas · Análises · Operação · Administração), recolhível (a escolha fica no navegador)
+e em faixa de ícones em tela estreita — fonte única em `static/joga-header.js` (`GRUPOS`). Vendedor não vê
+Vendedores nem Operação; o grupo Administração só aparece para admin.
+
+**Período:** Dashboard, Vendedores, Cockpit e Pedidos têm seletor de período (`static/periodo.js`: mês atual,
+mês anterior, 3/6/12 meses, ano, ano anterior, intervalo). A comparação é com o mesmo período do ano anterior;
+nos gráficos mês a mês, a linha tracejada é o mesmo mês do ano anterior e `*` marca o mês em andamento.
+
 | Tela | Rota | Para que serve |
 |---|---|---|
-| Dashboard | `/` | Venda, clientes positivados, ticket, mix, série de 12 meses, ano contra ano, maiores departamentos, vendedores e clientes |
+| Dashboard | `/` | Venda, clientes positivados, ticket, mix (produtos por cliente), clientes novos **no período escolhido**; venda mês a mês com o ano anterior, ano contra ano, maiores departamentos, vendedores e clientes |
+| Pedidos | `/pedidos` | Pedidos tirados no app (ou pelo botão "Novo pedido"): quanto entrou, faturado, em aberto, aguardando autorização de preço, cancelados, tempo até faturar, semana a semana, por vendedor, produtos mais pedidos e a lista (abre no Faturamento). Período pela data do pedido; vendedor vê só os dele |
 | Carteira | `/carteira` | Carteira por RFM, ficha do cliente, **quem atender hoje** (pelo ciclo de recompra) e plano por cliente (CRM leve) |
-| Metas | `/metas` | Meta em quantidade por produto: realizado, % atingido, projeção por dias úteis, falta por dia; empresa e por vendedor. Dupla não tem meta: a venda da carteira compartilhada conta para quem tirou o pedido no app (NF do pedido faturado); sem pedido do app, fica na dupla |
+| Metas | `/metas` | Meta em quantidade por produto: realizado, % atingido, projeção por dias úteis, falta por dia; empresa e por vendedor. A meta de cada vendedor é a da tabela de preços ou a ajustada no mês em **Equipe e metas**; na visão da empresa, a soma das metas de quem recebe meta. Dupla não tem meta: a venda da carteira compartilhada conta para quem tirou o pedido no app (NF do pedido faturado); sem pedido do app, fica na dupla |
 | Faturamento | `/faturamento` | Fila dos pedidos do app: faturar (total/parcial), cancelar, cadastro do cliente novo para o ERP, histórico |
 | Cadastros | `/cadastros` | Cadastro de clientes (ERP + correções), clientes novos do app × ERP, divergências, "a atualizar no Athenas" |
-| Vendedores | `/vendedores` | Ranking e indicadores; cockpit individual em `/vendedor/<cod>` |
+| Vendedores | `/vendedores` | Ranking e indicadores no período escolhido e clientes positivados mês a mês; cockpit individual em `/vendedor/<cod>` (venda e positivação mês a mês com o ano anterior) |
 | Categorias | `/categorias` | Venda por departamento, com os clientes de cada um |
 | Curva ABC | `/abc` | ABC de produtos e clientes |
 | Mix | `/mix` | Clientes que deixaram de comprar uma categoria |
-| Radar | `/radar` | Produto × cliente: quem compra, quem parou |
+| Radar | `/radar` | Produto × cliente pelo **ciclo de cada cliente**: Comprando (dentro do ritmo dele), Atrasado (passou de 2× o intervalo de compra) e Parou (3× ou mais). Sem ritmo conhecido, a régua é a janela da tela (≤ janela, ≤ 2× janela). Mesma régua do app e da Carteira (`pedido.situacao_radar`) |
 | Tendências | `/tendencias` | Cohort de clientes por mês de aquisição |
 | Gerencial | `/gerencial` | Cobertura da carteira por vendedor |
 | Recuperação | `/recuperacao` | Carteira em risco × recuperada |
 | Evolução | `/evolucao` | Evolução mensal da carteira, antes × depois do uso |
-| Preços e condições | `/admin/comercial` | **Só admin.** Preços de todos os produtos, condições de pagamento, regras comerciais e registro |
+| Equipe e metas | `/admin/equipe` | **Só admin.** Cadastrar vendedor novo, desativar quem saiu (com a carteira indo para quem entrou e o login bloqueado), tirar da meta; lançar a meta do mês por vendedor e produto |
+| Preços e condições | `/admin/comercial` | **Só admin.** Preços de todos os produtos, condições de pagamento, regras comerciais, **limite de comissão** e registro |
+| Registro | `/registro` | **Só admin.** Quem mexeu em quê (ver §9) |
+| Uso | `/uso` | Quem está usando (fora do menu de propósito, só admin) |
 | Administração | `/admin` | Usuários, perfis, relatórios por e-mail |
-| Uso | `/uso` | Quem está usando (fora do menu, só admin) |
 
 Base **sem custo** (`SEM_CUSTO=1`): lucro e margem não aparecem em lugar nenhum (colunas, cartões,
 séries de gráfico, textos) — sem custo confiável eles seriam iguais à venda. Ranking por venda.
@@ -236,12 +247,36 @@ do app (`cliente_vendedor` + `cliente_vendedor_hist`) e vale na hora: `pcclient.
 carga da **planilha** a derruba, quando a aba "Clientes por Vendedor" já tiver o mesmo vendedor. O cache de
 dados ganha uma nova geração (`multpel:cache:geracao`), para um cálculo em andamento não regravar o dado velho.
 
+### Equipe e metas (`equipe.py`, tela `/admin/equipe`)
+
+Os vendedores vêm da planilha (a carga regrava `pcusuari` inteira); o que é decidido na tela fica no banco do
+app e a carga da planilha **reaplica** (antes das trocas de vendedor):
+
+- **Desativar** → `pcusuari.bloqueio = 'S'`, o sinal que o painel já usa para "fora do time": sai do ranking, da
+  positivação, das metas e da lista de quem pode receber carteira. Na mesma ação, a carteira pode ir para quem
+  entrou no lugar (troca de vendedor de cada cliente, com histórico — `carteira_dono.py`) e o login dele é
+  desativado. Usuário desativado **perde a sessão aberta na hora** (painel e app), não só no próximo login.
+- **Meta** desmarcado → continua ativo, sem meta (gerente, escritório). Dupla não tem meta (os membros têm).
+- **Vendedor novo** → código na hora (próximo número), gravado no `codigo_map` pelo nome normalizado: quando a
+  planilha trouxer o **mesmo nome**, a carga usa o mesmo código.
+- **Metas do mês** (`meta_mensal`): grade produto × vendedor. Célula vazia = meta padrão da tabela de preços;
+  número = ajuste daquele vendedor no mês; `0` = sem meta no produto. "Copiar ajustes do mês anterior".
+  Histórico em `meta_mensal_hist`; equipe em `vendedor_cadastro_hist` (os dois entram no Registro).
+
+### Limite de comissão (preço mínimo)
+
+A coluna "Limite" da tabela de preços (`preco_tabela.col_extra`) é o preço mínimo: abaixo dele o vendedor perde
+parte da comissão e precisa de autorização. O app avisa no item e no envio; o pedido chega à fila marcado
+**aguardando autorização** (`pedido.autorizacao = 'pendente'`) e só pode ser faturado depois que o admin clicar
+"Autorizar preço" (`/api/faturamento/pedidos/<id>/autorizar`), com evento no histórico do pedido.
+
 ### Registro (quem mexeu em quê)
 
 Página **Registro** (`/registro`, só admin), que junta numa lista só:
 - preços, condições e regras (`alteracao_log`);
 - usuários, campo a campo: criação, edição, senha redefinida (sem o valor), desativação e desbloqueio;
 - cadastro dos clientes (`cliente_cadastro_hist`) e vendedor do cliente (`cliente_vendedor_hist`);
+- equipe de vendas (`vendedor_cadastro_hist`) e metas do mês (`meta_mensal_hist`, antes → depois);
 - eventos dos pedidos (`pedido_evento`) e contatos/retornos registrados (`cliente_plano`);
 - **Ações no sistema** (`registro_acao`): toda gravação (POST/PUT/PATCH/DELETE), inclusive do app do vendedor,
   com quem, quando, rota, resultado e o que foi enviado. Senha, token e afins aparecem como `***`;
@@ -253,7 +288,7 @@ Filtros por área, período e texto, mais exportação CSV.
 
 | Perfil | Vê / faz |
 |---|---|
-| `admin` | Tudo, mais Administração, Uso e **Preços e condições** |
+| `admin` | Tudo, mais Administração, Uso, Registro, **Equipe e metas** e **Preços e condições**; autoriza preço abaixo do limite |
 | `supervisor` | Os times dele; opera a fila do faturamento e edita cadastros |
 | `vendedor` | Só a própria carteira (app); edita/cancela o próprio pedido enquanto A faturar |
 | `viewer` | Leitura da empresa inteira |

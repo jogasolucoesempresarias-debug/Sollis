@@ -128,10 +128,11 @@ def _mes(y, m):
     return date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
 
 
-def periodo_sql(tipo):
+def periodo_sql(tipo, hoje=None):
     """Token de período → (d0, d1) inclusivo. Espelha server.py:filtro_periodo.
-    'hoje' ancorado no dado (hoje_analitico) — ver docstring de hoje_analitico."""
-    hoje = hoje_analitico()
+    'hoje' ancorado no dado (hoje_analitico) — ver docstring de hoje_analitico. Pedidos do app (que são
+    de hoje mesmo) passam `hoje` = o dia de hoje."""
+    hoje = hoje or hoje_analitico()
     if isinstance(tipo, str) and tipo.startswith("range:"):
         _, i, f = tipo.split(":")
         return date.fromisoformat(i), date.fromisoformat(f)

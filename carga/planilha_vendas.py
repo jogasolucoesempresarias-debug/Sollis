@@ -294,6 +294,10 @@ def reaplicar_trocas(ana):
         print(f"trocas de vendedor da plataforma: banco do app indisponível ({e})")
         return
     try:
+        # equipe primeiro: vendedor cadastrado na plataforma volta a existir antes de receber a carteira
+        import equipe
+        criados, bloqueados = equipe.reaplicar(app_c, ana)
+        print(f"equipe da plataforma: {criados} vendedor(es) cadastrado(s) aqui · {bloqueados} desativado(s)")
         mantidas, cairam = carteira_dono.reaplicar(app_c, ana)
         print(f"trocas de vendedor da plataforma: {mantidas} reaplicada(s) · {cairam} já na planilha (caíram)")
     finally:

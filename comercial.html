@@ -97,7 +97,7 @@
         <option value="fora">Fora da tabela / sem preço</option><option value="inativo">Desativados</option></select>
     </div>
     <div class="painel"><table>
-      <thead><tr><th>Produto</th><th class="num">Varejo</th><th class="num">Atacado</th><th class="num" title="Limite de comissão: abaixo dele o pedido precisa de autorização">Limite</th><th class="num">IPI</th><th class="num">Meta</th>
+      <thead><tr><th>Produto</th><th class="num">Varejo</th><th class="num">Atacado</th><th class="num" title="Limite de comissão: abaixo dele o pedido precisa de autorização">Limite</th><th class="num">IPI</th><th class="num" title="Meta padrão por vendedor no mês; ajuste por vendedor e mês em Equipe e metas">Meta</th>
         <th class="num">Último praticado</th><th>Situação</th></tr></thead>
       <tbody id="tPrecos"><tr><td colspan="8" class="vazio">Carregando…</td></tr></tbody></table></div>
   </section>
@@ -191,7 +191,7 @@ async function abrirPreco(cod, msg, tipo) {
       <div><label>Varejo (R$)</label><input name="varejo" inputmode="decimal" value="${v(p.varejo)}"></div>
       <div><label>Atacado (R$)</label><input name="atacado" inputmode="decimal" value="${v(p.atacado)}"></div>
       <div><label>IPI %</label><input name="ipi_pct" inputmode="decimal" value="${v(p.ipi_pct)}"></div>
-      <div><label>Meta (qtd/mês)</label><input name="meta" inputmode="decimal" value="${v(p.meta)}"></div>
+      <div><label title="Padrão de todo vendedor; ajuste por vendedor e mês em Equipe e metas">Meta padrão (qtd/vendedor/mês)</label><input name="meta" inputmode="decimal" value="${v(p.meta)}"></div>
       <div><label title="Preço mínimo: abaixo dele o pedido precisa da autorização da diretoria e a comissão do vendedor é reduzida">Limite de comissão (preço mínimo)</label><input name="col_extra" inputmode="decimal" value="${v(p.col_extra)}"></div>
       <div><label>Situação</label><select name="ativo"><option value="1" ${p.ativo || !p.na_tabela ? 'selected' : ''}>Ativo (aparece no pedido)</option><option value="0" ${p.na_tabela && !p.ativo ? 'selected' : ''}>Desativado</option></select></div>
       <div class="inteira"><label>Motivo da mudança (opcional, vai para o registro)</label><input name="motivo" placeholder="Ex.: reajuste de dezembro"></div>

@@ -58,3 +58,28 @@ def test_registro_so_admin(client, usuario_viewer, usuario_supervisor):
         login_as(client, u['email'], u['senha'])
         assert client.get('/api/admin/registro').status_code in (302, 401, 403)
         client.get('/logout')
+
+
+def test_registro_mostra_equipe_e_metas(client, usuario_admin):
+    """Equipe (desativar, tirar da meta) e metas do mês entram no Registro com o antes → depois."""
+    import equipe
+    login_as(client, usuario_admin['email'], usuario_admin['senha'])
+    cu, cp = 990021, 990022          # códigos que não existem na base real
+    c = server._db_app()
+    try:
+        equipe.registrar(c, cu, 'desativado', 'teste do registro', {'id': None, 'nome': 'teste-registro'})
+        equipe.salvar_metas(c, 202612, [{'codusur': cu, 'codprod': cp, 'meta': 0}], {'id': None, 'nome': 'teste-registro'})
+        r = client.get('/api/admin/registro?area=equipe&q=teste-registro').get_json()
+        assert any(x['oque'] == 'desativado' and f'cód. {cu}' in x['alvo'] for x in r['registros']), r
+        r = client.get('/api/admin/registro?area=metas&q=teste-registro').get_json()
+        linha = next(x for x in r['registros'] if f'produto {cp}' in x['alvo'])
+        assert (linha['oque'], linha['antes'], linha['depois']) == ('Meta de 12/2026', 'padrão da tabela', '0')
+        todas = client.get('/api/admin/registro?q=teste-registro').get_json()
+        assert {'Equipe de vendas', 'Metas do mês'} <= {x['area'] for x in todas['registros']}
+    finally:
+        with c.cursor() as cur:
+            cur.execute("DELETE FROM vendedor_cadastro_hist WHERE codusur = %s", (cu,))
+            cur.execute("DELETE FROM meta_mensal WHERE codusur = %s", (cu,))
+            cur.execute("DELETE FROM meta_mensal_hist WHERE codusur = %s", (cu,))
+        c.commit()
+        c.close()

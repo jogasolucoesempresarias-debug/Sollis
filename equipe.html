@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Equipe e metas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="/static/fetch-resiliente.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .top-bar { padding: 14px 26px; display: flex; justify-content: space-between; align-items: center;
+             gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: rgba(var(--surface-rgb), 0.7); }
+  .top-bar h1 { font-size: 1.3rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .meta { font-size: 0.74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+  .btn-sm { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+    font-family: 'DM Sans', sans-serif; font-weight: 500; font-size: 0.8rem; border-radius: 7px; cursor: pointer;
+    text-decoration: none; display: inline-block; }
+  .btn-sm:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .btn-sm:disabled { opacity: .45; cursor: default; }
+  .btn-pri { background: var(--accent); color: #06121f; border-color: var(--accent); font-weight: 700; }
+  .btn-pri:hover:not(:disabled) { color: #06121f; filter: brightness(1.08); }
+  .btn-perigo { border-color: rgba(var(--red-rgb), .5); color: var(--red); }
+  .container { max-width: 1400px; margin: 0 auto; padding: 22px 22px 60px; }
+  h2 { font-size: 1.3rem; margin-bottom: 4px; }
+  .sub { color: var(--text-dim); font-size: .85rem; line-height: 1.5; max-width: 820px; }
+  .abas { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 16px 0 16px; }
+  .abas a { padding: 9px 16px; color: var(--text-dim); text-decoration: none; font-weight: 600; font-size: .9rem;
+    border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .abas a.on { color: var(--accent); border-bottom-color: var(--accent); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 14px 16px; margin-bottom: 14px; }
+  .card h3 { font-size: .72rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 10px; }
+  .linha { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+  label.rot { display: block; font-size: .68rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-dim); margin-bottom: 4px; }
+  input[type=text], select, textarea { background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font: inherit; font-size: .86rem; }
+  textarea { width: 100%; resize: vertical; min-height: 60px; }
+  .nota { font-size: .78rem; color: var(--text-dim); line-height: 1.5; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { font-size: .66rem; letter-spacing: .05em; text-transform: uppercase; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-family: 'JetBrains Mono', monospace; }
+  tr.inativo td { opacity: .55; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: .7rem; font-weight: 600; white-space: nowrap; margin-left: 4px; }
+  .b-ok { background: rgba(var(--green-rgb), .15); color: var(--green); }
+  .b-off { background: rgba(var(--red-rgb), .15); color: var(--red); }
+  .b-info { background: rgba(var(--accent-rgb, 56,189,248), .14); color: var(--accent); }
+  .b-dim { background: var(--surface2); color: var(--text-dim); }
+  .dim { color: var(--text-dim); }
+  .vazio { padding: 22px; text-align: center; color: var(--text-dim); }
+  .scroll { max-height: calc(100vh - 290px); overflow: auto; }
+  .scroll thead th { position: sticky; top: 0; z-index: 3; background: var(--surface); }
+  /* grade de metas */
+  .grade td.prod { position: sticky; left: 0; background: var(--surface); z-index: 2; min-width: 190px; }
+  .grade th.prod { position: sticky; left: 0; z-index: 4; }
+  .grade tr.grupo td { background: var(--surface2); font-size: .7rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-dim); }
+  .grade tr.grupo td.prod { background: var(--surface2); }
+  .grade input { width: 92px; text-align: right; font-family: 'JetBrains Mono', monospace; font-size: .82rem; padding: 6px 8px; }
+  .grade input::placeholder { color: var(--text-mute); opacity: 1; }
+  .grade input.ajustada { border-color: rgba(var(--accent-rgb, 56,189,248), .55); }
+  .grade input.sujo { border-color: var(--yellow); background: rgba(var(--yellow-rgb), .08); }
+  .grade input.erro { border-color: var(--red); }
+  .barra-acoes { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .barra-acoes .esp { flex: 1; }
+  .toast { position: fixed; bottom: 20px; right: 20px; background: var(--surface); border: 1px solid var(--accent); color: var(--text);
+    padding: 12px 18px; border-radius: 8px; font-size: .86rem; z-index: 1200; display: none; max-width: 440px; }
+  .toast.erro { border-color: var(--red); }
+  /* modal */
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: none; align-items: center; justify-content: center; z-index: 1100; }
+  .modal-bg.on { display: flex; }
+  .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; width: min(560px, 94vw); max-height: 90vh; overflow: auto; }
+  .modal h3 { font-size: 1.1rem; margin-bottom: 8px; }
+  .modal .campo { margin-top: 14px; }
+  .modal select { width: 100%; }
+  .modal .aviso { background: rgba(var(--yellow-rgb), .1); border: 1px solid rgba(var(--yellow-rgb), .35); color: var(--text);
+    border-radius: 8px; padding: 9px 11px; font-size: .82rem; margin-top: 12px; line-height: 1.45; }
+  .modal .rodape { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+  .chk { display: flex; gap: 8px; align-items: flex-start; font-size: .86rem; cursor: pointer; }
+  .chk input { margin-top: 3px; }
+  details summary { cursor: pointer; color: var(--text-dim); font-size: .82rem; }
+</style>
+</head>
+<body>
+<div class="top-bar" data-joga-header data-titulo="Equipe e metas"></div>
+<script src="/static/joga-header.js"></script>
+
+<div class="container">
+  <h2>Equipe e metas</h2>
+  <div class="sub">Quem está no time de vendas e a meta de cada um no mês. O que muda aqui vale na hora no painel e é
+    mantido pela carga noturna da planilha.</div>
+  <nav class="abas">
+    <a href="#vendedores" data-aba="vendedores">Vendedores</a>
+    <a href="#metas" data-aba="metas">Metas do mês</a>
+  </nav>
+
+  <!-- ── Vendedores ── -->
+  <section id="aba-vendedores" hidden>
+    <div class="card">
+      <h3>Cadastrar vendedor</h3>
+      <div class="linha">
+        <div style="flex:1;min-width:240px"><label class="rot" for="novoNome">Nome</label>
+          <input type="text" id="novoNome" style="width:100%" maxlength="80" placeholder="ex.: Maria Souza"></div>
+        <button class="btn-sm btn-pri" id="btnCriar">Cadastrar</button>
+      </div>
+      <div class="nota">Para quem entrou e ainda não aparece na planilha de vendas: ele já ganha código para receber carteira,
+        meta e login. Escreva o nome <b>como vai aparecer na planilha</b> — é pelo nome que a carga reconhece o vendedor e
+        mantém o mesmo código.</div>
+    </div>
+
+    <div class="card">
+      <div class="barra-acoes">
+        <h3 style="margin:0">Time</h3><span class="esp"></span>
+        <label class="chk"><input type="checkbox" id="verInativos"> mostrar desativados</label>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr><th>Cód.</th><th>Vendedor</th><th class="num">Carteira</th><th class="num">Venda 12m</th><th>Última venda</th>
+          <th>Acesso</th><th title="Recebe meta de produto no mês">Meta</th><th>Situação</th><th></th></tr></thead>
+        <tbody id="tVend"><tr><td colspan="9" class="vazio">Carregando…</td></tr></tbody>
+      </table></div>
+      <div class="nota">Desativar tira o vendedor do ranking, da positivação, das metas e da lista de quem pode receber
+        carteira; o histórico de vendas continua. "Meta" desmarcado = continua ativo, mas sem meta (gerente, escritório).</div>
+    </div>
+
+    <details class="card"><summary>Histórico de alterações da equipe</summary>
+      <div class="scroll" style="margin-top:10px"><table>
+        <thead><tr><th>Quando</th><th>Vendedor</th><th>O quê</th><th>Detalhe</th><th>Quem</th></tr></thead>
+        <tbody id="tHist"></tbody></table></div>
+    </details>
+  </section>
+
+  <!-- ── Metas do mês ── -->
+  <section id="aba-metas" hidden>
+    <div class="card">
+      <div class="barra-acoes">
+        <div><label class="rot" for="selMes">Mês</label><select id="selMes"></select></div>
+        <button class="btn-sm" id="btnCopiar" title="Os ajustes do mês anterior passam a valer neste mês">Copiar ajustes do mês anterior</button>
+        <span class="esp"></span>
+        <span class="dim" id="statusMetas" style="font-size:.82rem"></span>
+        <button class="btn-sm" id="btnDescartar" disabled>Descartar</button>
+        <button class="btn-sm btn-pri" id="btnSalvar" disabled>Salvar alterações</button>
+      </div>
+      <div class="nota" style="margin:0 0 12px">Meta em <b>quantidade por vendedor no mês</b>. Célula vazia = a meta padrão da
+        tabela de preços (o número em cinza). Digite para ajustar só aquele vendedor naquele mês; <b>0</b> = sem meta no produto.
+        Apague o número para voltar ao padrão.</div>
+      <div class="scroll"><table class="grade" id="grade"><tbody><tr><td class="vazio">Carregando…</td></tr></tbody></table></div>
+    </div>
+    <details class="card"><summary>Alterações de meta deste mês</summary>
+      <div class="scroll" style="margin-top:10px"><table>
+        <thead><tr><th>Quando</th><th>Vendedor</th><th>Produto</th><th class="num">Antes</th><th class="num">Depois</th><th>Quem</th></tr></thead>
+        <tbody id="tHistMeta"></tbody></table></div>
+    </details>
+  </section>
+</div>
+
+<div class="modal-bg" id="modal"><div class="modal" id="modalBox"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const BRL = v => (Number(v) || 0).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL', maximumFractionDigits: 0});
+const NUMF = v => v == null ? '' : Number(v).toLocaleString('pt-BR', {useGrouping: false, maximumFractionDigits: 3});
+const NUM = v => (Number(v) || 0).toLocaleString('pt-BR', {maximumFractionDigits: 3});
+const dataBR = iso => iso ? new Date(iso.length === 10 ? iso + 'T12:00' : iso).toLocaleDateString('pt-BR') : '—';
+const quandoBR = iso => iso ? new Date(iso).toLocaleString('pt-BR', {day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit'}) : '';
+const MESES = ['', 'jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const rotMes = am => MESES[am % 100] + '/' + Math.floor(am / 100);
+
+function toast(msg, erro) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = 'toast' + (erro ? ' erro' : ''); t.style.display = 'block';
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.style.display = 'none'; }, erro ? 7000 : 4000);
+}
+
+async function api(url, opts = {}) {
+  const r = await fetch(url, {credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, ...opts});
+  let j = {};
+  try { j = await r.json(); } catch (e) { /* sem corpo */ }
+  if (!r.ok || j.ok === false) throw new Error(j.error || 'Erro ' + r.status);
+  return j;
+}
+
+// ───────────── abas ─────────────
+function mostrarAba() {
+  const aba = location.hash === '#metas' ? 'metas' : 'vendedores';
+  if (aba !== 'metas' && sujos.size && !confirm('Há metas não salvas. Sair da aba e descartar?')) { history.replaceState(null, '', '#metas'); return; }
+  document.querySelectorAll('.abas a').forEach(a => a.classList.toggle('on', a.dataset.aba === aba));
+  document.getElementById('aba-vendedores').hidden = aba !== 'vendedores';
+  document.getElementById('aba-metas').hidden = aba !== 'metas';
+  if (aba === 'metas' && !gradeCarregada) carregarMetas();
+  if (aba === 'vendedores' && !equipe) carregarEquipe();
+}
+window.addEventListener('hashchange', mostrarAba);
+
+// ───────────── vendedores ─────────────
+let equipe = null;
+
+async function carregarEquipe() {
+  try { equipe = await api('/api/admin/equipe'); }
+  catch (e) { document.getElementById('tVend').innerHTML = `<tr><td colspan="9" class="vazio">${esc(e.message)}</td></tr>`; return; }
+  desenharEquipe();
+}
+
+function desenharEquipe() {
+  const ver = document.getElementById('verInativos').checked;
+  const rows = equipe.vendedores.filter(v => ver || v.ativo);
+  document.getElementById('tVend').innerHTML = rows.length ? rows.map(v => {
+    const tags = [
+      v.manual ? '<span class="badge b-info" title="Cadastrado na plataforma">cadastrado aqui</span>' : '',
+      v.dupla ? `<span class="badge b-dim" title="Carteira compartilhada">dupla: ${esc(v.dupla.join(' + '))}</span>` : '',
+      v.em_dupla.length ? `<span class="badge b-dim">na dupla ${esc(v.em_dupla.join(', '))}</span>` : '',
+    ].join('');
+    const acessos = v.usuarios.length ? v.usuarios.map(u => `<div class="${u.ativo ? '' : 'dim'}" title="${esc(u.email)}">${esc(u.nome)}${u.ativo ? '' : ' (bloqueado)'}</div>`).join('') : '<span class="dim">sem login</span>';
+    const meta = v.dupla ? '<span class="dim" title="A meta é de cada membro da dupla">—</span>'
+      : `<input type="checkbox" ${v.tem_meta ? 'checked' : ''} ${v.ativo ? '' : 'disabled'} onchange="alternarMeta(${v.codusur}, this)" title="Recebe meta no mês">`;
+    return `<tr class="${v.ativo ? '' : 'inativo'}">
+      <td class="num">${v.codusur}</td><td><b>${esc(v.nome)}</b> ${tags}</td>
+      <td class="num">${v.clientes}</td><td class="num">${BRL(v.venda_12m)}</td><td>${dataBR(v.ultima_venda)}</td>
+      <td style="font-size:.8rem">${acessos}</td><td>${meta}</td>
+      <td>${v.ativo ? '<span class="badge b-ok">ativo</span>' : '<span class="badge b-off">desativado</span>'}</td>
+      <td style="text-align:right">${v.ativo ? `<button class="btn-sm btn-perigo" onclick="abrirDesativar(${v.codusur})">Desativar…</button>`
+                                              : `<button class="btn-sm" onclick="reativar(${v.codusur})">Reativar</button>`}</td></tr>`;
+  }).join('') : '<tr><td colspan="9" class="vazio">Nenhum vendedor.</td></tr>';
+  document.getElementById('tHist').innerHTML = equipe.historico.length ? equipe.historico.map(h =>
+    `<tr><td>${quandoBR(h.quando)}</td><td>${esc(h.vendedor)}</td><td>${esc(h.acao)}</td><td class="dim">${esc(h.detalhe || '')}</td><td>${esc(h.usuario || '')}</td></tr>`).join('')
+    : '<tr><td colspan="5" class="vazio">Nada alterado ainda.</td></tr>';
+}
+document.getElementById('verInativos').onchange = () => equipe && desenharEquipe();
+
+document.getElementById('btnCriar').onclick = async () => {
+  const inp = document.getElementById('novoNome'), nome = inp.value.trim();
+  if (nome.length < 2) { toast('Informe o nome do vendedor', true); inp.focus(); return; }
+  if (!confirm(`Cadastrar "${nome}" como vendedor?`)) return;
+  try {
+    const r = await api('/api/admin/equipe/vendedores', {method: 'POST', body: JSON.stringify({nome})});
+    inp.value = '';
+    toast(`${nome} cadastrado com o código ${r.codusur}. Para ele entrar no sistema, crie o login em Usuários e acessos com esse código.`);
+    await carregarEquipe();
+    gradeCarregada = false;
+  } catch (e) { toast(e.message, true); }
+};
+
+async function alternarMeta(cod, el) {
+  try {
+    await api('/api/admin/equipe/vendedores/' + cod, {method: 'PATCH', body: JSON.stringify({tem_meta: el.checked})});
+    toast(el.checked ? 'Volta a receber meta.' : 'Fora da meta a partir de agora.');
+    gradeCarregada = false;
+    await carregarEquipe();
+  } catch (e) { el.checked = !el.checked; toast(e.message, true); }
+}
+
+async function reativar(cod) {
+  const v = equipe.vendedores.find(x => x.codusur === cod);
+  if (!confirm(`Reativar ${v ? v.nome : cod}? O login dele (se bloqueado) continua bloqueado — libere em Usuários e acessos.`)) return;
+  try {
+    await api('/api/admin/equipe/vendedores/' + cod, {method: 'PATCH', body: JSON.stringify({ativo: true})});
+    toast('Vendedor reativado.');
+    gradeCarregada = false;
+    await carregarEquipe();
+  } catch (e) { toast(e.message, true); }
+}
+
+function fecharModal() { document.getElementById('modal').classList.remove('on'); }
+document.getElementById('modal').addEventListener('click', e => { if (e.target.id === 'modal') fecharModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharModal(); });
+
+function abrirDesativar(cod) {
+  const v = equipe.vendedores.find(x => x.codusur === cod);
+  if (!v) return;
+  const outros = equipe.vendedores.filter(x => x.ativo && x.codusur !== cod);
+  const logins = v.usuarios.filter(u => u.ativo);
+  document.getElementById('modalBox').innerHTML = `
+    <h3>Desativar ${esc(v.nome)}</h3>
+    <div class="dim" style="font-size:.86rem;line-height:1.5">Ele sai do ranking, da positivação, das metas e da lista de quem pode
+      receber carteira. As vendas que ele fez continuam no histórico.</div>
+    ${v.clientes ? `<div class="campo"><label class="rot" for="selSuc">A carteira dele (${v.clientes} cliente${v.clientes > 1 ? 's' : ''}) vai para</label>
+      <select id="selSuc"><option value="">— não transferir agora (a planilha resolve na próxima carga) —</option>
+        ${outros.map(o => `<option value="${o.codusur}">${esc(o.nome)} (${o.clientes} clientes)</option>`).join('')}</select>
+      <div class="nota">Cada cliente troca de vendedor com histórico (como a troca em Cadastros). Quando a planilha passar a
+        trazer o mesmo vendedor, a troca daqui deixa de ser necessária sozinha.</div></div>` : ''}
+    ${v.em_dupla.length ? `<div class="aviso">${esc(v.nome)} faz parte da dupla <b>${esc(v.em_dupla.join(', '))}</b>. Os clientes
+      da dupla continuam com a dupla: ajuste o vendedor deles pela planilha ou cliente a cliente em Cadastros.</div>` : ''}
+    ${logins.length ? `<div class="campo"><label class="chk"><input type="checkbox" id="chkAcesso" checked>
+      <span>Bloquear o acesso dele ao painel e ao app de vendas<br><span class="dim" style="font-size:.8rem">${logins.map(u => esc(u.email)).join(', ')} — a sessão aberta cai na hora</span></span></label></div>` : ''}
+    <div class="campo"><label class="rot" for="txtMotivo">Motivo (opcional)</label>
+      <textarea id="txtMotivo" maxlength="300" placeholder="ex.: saiu da empresa em 30/11; carteira com a Maria"></textarea></div>
+    <div class="rodape"><button class="btn-sm" onclick="fecharModal()">Cancelar</button>
+      <button class="btn-sm btn-perigo" id="btnConfDesat">Desativar</button></div>`;
+  document.getElementById('modal').classList.add('on');
+  document.getElementById('btnConfDesat').onclick = async ev => {
+    const b = ev.currentTarget;
+    const suc = document.getElementById('selSuc')?.value || '';
+    const body = {ativo: false, sucessor: suc || null, motivo: document.getElementById('txtMotivo').value,
+                  bloquear_acesso: !!document.getElementById('chkAcesso')?.checked};
+    if (suc) {
+      const nomeSuc = outros.find(o => String(o.codusur) === suc)?.nome;
+      if (!confirm(`Transferir ${v.clientes} cliente(s) de ${v.nome} para ${nomeSuc}? Com a régua da carteira, as vendas desses clientes passam a contar para ${nomeSuc}.`)) return;
+    }
+    b.disabled = true; b.textContent = 'Desativando…';
+    try {
+      const r = await api('/api/admin/equipe/vendedores/' + v.codusur, {method: 'PATCH', body: JSON.stringify(body)});
+      fecharModal();
+      toast(`${v.nome} desativado.` + (r.transferidos ? ` ${r.transferidos} cliente(s) transferido(s).` : '') +
+            (r.acessos_bloqueados ? ` ${r.acessos_bloqueados} login(s) bloqueado(s).` : ''));
+      gradeCarregada = false;
+      await carregarEquipe();
+    } catch (e) { b.disabled = false; b.textContent = 'Desativar'; toast(e.message, true); }
+  };
+}
+
+// ───────────── metas do mês ─────────────
+let gradeCarregada = false, grade = null;
+const sujos = new Map();   // "codusur:codprod" → valor digitado (string; '' = volta ao padrão)
+
+function opcoesMes() {
+  const sel = document.getElementById('selMes');
+  const hoje = new Date(), base = hoje.getFullYear() * 12 + hoje.getMonth();
+  const ams = [];
+  for (let i = 2; i >= -3; i--) { const n = base + i; ams.push(Math.floor(n / 12) * 100 + (n % 12) + 1); }
+  sel.innerHTML = ams.map(am => `<option value="${am}">${rotMes(am)}</option>`).join('');
+  sel.value = String(Math.floor(base / 12) * 100 + (base % 12) + 1);
+  sel.onchange = () => {
+    if (sujos.size && !confirm('Há metas não salvas neste mês. Trocar de mês e descartar?')) { sel.value = String(grade.anomes); return; }
+    carregarMetas();
+  };
+}
+
+// "1.370" (milhar) → 1370; "12,5" → 12.5; "" → ''
+function lerNumero(txt) {
+  let s = String(txt || '').trim().replace(/\s/g, '');
+  if (!s) return '';
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 ? n : NaN;
+}
+
+async function carregarMetas() {
+  const am = document.getElementById('selMes').value;
+  sujos.clear(); atualizarBotoes();
+  try { grade = await api('/api/admin/equipe/metas?anomes=' + am); }
+  catch (e) { document.getElementById('grade').innerHTML = `<tbody><tr><td class="vazio">${esc(e.message)}</td></tr></tbody>`; return; }
+  gradeCarregada = true;
+  const aj = new Map(grade.ajustes.map(a => [a.codusur + ':' + a.codprod, a.meta]));
+  const vs = grade.vendedores;
+  const btnC = document.getElementById('btnCopiar');
+  btnC.textContent = `Copiar ajustes de ${rotMes(grade.anterior.anomes)} (${grade.anterior.ajustes})`;
+  btnC.disabled = !grade.anterior.ajustes;
+  if (!vs.length) {
+    document.getElementById('grade').innerHTML = '<tbody><tr><td class="vazio">Nenhum vendedor recebe meta (veja a aba Vendedores).</td></tr></tbody>';
+    return;
+  }
+  let html = `<thead><tr><th class="prod">Produto</th><th>Un</th><th class="num" title="Meta padrão da tabela de preços">Padrão</th>
+    ${vs.map(v => `<th class="num">${esc(v.nome)}</th>`).join('')}<th class="num" title="Soma das metas dos vendedores no mês">Total do mês</th></tr></thead><tbody>`;
+  let g = undefined;
+  for (const p of grade.produtos) {
+    if (p.grupo !== g) { g = p.grupo; html += `<tr class="grupo"><td class="prod">${esc(g || 'Sem grupo')}</td><td colspan="${vs.length + 3}"></td></tr>`; }
+    html += `<tr data-p="${p.codprod}"><td class="prod">${esc(p.descricao)}</td><td class="dim">${esc(p.unidade || '')}</td>
+      <td class="num dim">${p.padrao ? NUM(p.padrao) : '—'}</td>
+      ${vs.map(v => { const k = v.codusur + ':' + p.codprod, a = aj.get(k);
+        return `<td class="num"><input type="text" inputmode="decimal" data-k="${k}" data-orig="${a == null ? '' : NUMF(a)}"
+          class="${a == null ? '' : 'ajustada'}" value="${a == null ? '' : NUMF(a)}" placeholder="${p.padrao ? NUMF(p.padrao) : '—'}"
+          title="${esc(v.nome)} · ${esc(p.descricao)}${a == null ? ' · usando o padrão' : ' · ajustada no mês'}"></td>`; }).join('')}
+      <td class="num tot" data-tot="${p.codprod}"></td></tr>`;
+  }
+  document.getElementById('grade').innerHTML = html + '</tbody>';
+  grade.produtos.forEach(p => totalProduto(p.codprod));
+  document.querySelectorAll('#grade input').forEach(inp => inp.addEventListener('input', () => editar(inp)));
+  document.getElementById('tHistMeta').innerHTML = grade.historico.length ? grade.historico.map(h =>
+    `<tr><td>${quandoBR(h.quando)}</td><td>${esc(h.vendedor)}</td><td>${esc(h.produto)}</td>
+      <td class="num">${h.antes == null ? 'padrão' : NUM(h.antes)}</td><td class="num">${h.depois == null ? 'padrão' : NUM(h.depois)}</td><td>${esc(h.usuario || '')}</td></tr>`).join('')
+    : '<tr><td colspan="6" class="vazio">Nenhuma alteração neste mês.</td></tr>';
+}
+
+function totalProduto(codprod) {
+  const p = grade.produtos.find(x => x.codprod === codprod);
+  let tot = 0;
+  document.querySelectorAll(`#grade tr[data-p="${codprod}"] input`).forEach(inp => {
+    const n = lerNumero(inp.value);
+    tot += inp.value.trim() === '' ? (p.padrao || 0) : (Number.isFinite(n) ? n : 0);
+  });
+  const td = document.querySelector(`[data-tot="${codprod}"]`);
+  if (td) td.textContent = tot ? NUM(tot) + ' ' + (p.unidade || '') : '—';
+}
+
+function editar(inp) {
+  const n = lerNumero(inp.value);
+  inp.classList.toggle('erro', Number.isNaN(n));
+  if (inp.value.trim() === inp.dataset.orig) sujos.delete(inp.dataset.k);
+  else sujos.set(inp.dataset.k, inp.value);
+  inp.classList.toggle('sujo', sujos.has(inp.dataset.k));
+  totalProduto(Number(inp.dataset.k.split(':')[1]));
+  atualizarBotoes();
+}
+
+function atualizarBotoes() {
+  const n = sujos.size;
+  document.getElementById('btnSalvar').disabled = !n;
+  document.getElementById('btnDescartar').disabled = !n;
+  document.getElementById('btnSalvar').textContent = n ? `Salvar alterações (${n})` : 'Salvar alterações';
+  document.getElementById('statusMetas').textContent = n ? `${n} célula(s) alterada(s), não salvas` : '';
+}
+
+document.getElementById('btnDescartar').onclick = () => { if (confirm('Descartar as alterações não salvas?')) carregarMetas(); };
+
+document.getElementById('btnSalvar').onclick = async ev => {
+  const alt = [];
+  for (const [k, txt] of sujos) {
+    const n = lerNumero(txt);
+    if (Number.isNaN(n)) { toast('Há valores inválidos (em vermelho). Use números, ex.: 120 ou 12,5', true); return; }
+    const [cu, cp] = k.split(':').map(Number);
+    alt.push({codusur: cu, codprod: cp, meta: n === '' ? null : n});
+  }
+  const b = ev.currentTarget; b.disabled = true;
+  try {
+    const r = await api('/api/admin/equipe/metas', {method: 'PUT', body: JSON.stringify({anomes: Number(grade.anomes), alteracoes: alt})});
+    toast(`${r.alteradas} meta(s) gravada(s) para ${rotMes(grade.anomes)}.`);
+    await carregarMetas();
+  } catch (e) { b.disabled = false; toast(e.message, true); }
+};
+
+document.getElementById('btnCopiar').onclick = async () => {
+  const de = grade.anterior.anomes;
+  if (!confirm(`Os ajustes de ${rotMes(de)} (${grade.anterior.ajustes}) passam a valer em ${rotMes(grade.anomes)}, substituindo os ajustes deste mês. Continuar?`)) return;
+  try {
+    const r = await api('/api/admin/equipe/metas/copiar', {method: 'POST', body: JSON.stringify({anomes: Number(grade.anomes), de})});
+    toast(`${r.alteradas} meta(s) copiada(s).`);
+    await carregarMetas();
+  } catch (e) { toast(e.message, true); }
+};
+
+window.addEventListener('beforeunload', e => { if (sujos.size) { e.preventDefault(); e.returnValue = ''; } });
+
+opcoesMes();
+mostrarAba();
+</script>
+</body>
+</html>
