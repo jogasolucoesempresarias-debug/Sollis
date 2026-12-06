@@ -13,6 +13,8 @@ banco do APP e é reaplicado depois de cada carga, como a troca de vendedor (car
 
 Metas do mês: a meta padrão é a da tabela de preços (`preco_tabela.meta`, quantidade por vendedor por mês).
 Aqui o admin ajusta por vendedor e mês (`meta_mensal`); célula sem ajuste = padrão; 0 = sem meta.
+Metas por indicador (venda R$, clientes positivados, mix), como no painel de Metas da Multpel: `meta_indicador`,
+por vendedor e mês; vazio ou 0 = sem meta.
 """
 import unicodedata
 
@@ -56,6 +58,30 @@ CREATE TABLE IF NOT EXISTS meta_mensal_hist (
     em           TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS ix_meta_mensal_hist ON meta_mensal_hist (anomes, em);
+-- metas do mês por vendedor nos indicadores do painel de Metas da Multpel (venda R$, clientes positivados,
+-- mix de produtos). NULL = sem meta naquele indicador. Rentabilidade fica de fora: a base não tem custo.
+CREATE TABLE IF NOT EXISTS meta_indicador (
+    anomes       INTEGER NOT NULL,
+    codusur      INTEGER NOT NULL,
+    venda        NUMERIC(14,2),
+    clientes     INTEGER,
+    mix          INTEGER,
+    usuario_nome TEXT,
+    em           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (anomes, codusur)
+);
+CREATE TABLE IF NOT EXISTS meta_indicador_hist (
+    id           SERIAL PRIMARY KEY,
+    anomes       INTEGER NOT NULL,
+    codusur      INTEGER NOT NULL,
+    indicador    TEXT NOT NULL,
+    antes        NUMERIC(14,2),
+    depois       NUMERIC(14,2),
+    usuario_id   INTEGER,
+    usuario_nome TEXT,
+    em           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_meta_indicador_hist ON meta_indicador_hist (anomes, em);
 """
 
 
@@ -293,3 +319,73 @@ def historico_metas(app, anomes, limite=200):
         return [{'codusur': cu, 'codprod': cp, 'antes': None if a is None else float(a),
                  'depois': None if d is None else float(d), 'usuario': u, 'quando': e.isoformat()}
                 for cu, cp, a, d, u, e in cur.fetchall()]
+
+
+# ───────────────────────── Metas por indicador (venda, clientes, mix) ─────────────────────────
+INDICADORES = ('venda', 'clientes', 'mix')
+
+
+def metas_indicadores(app, anomes):
+    """{codusur: {'venda': float|None, 'clientes': int|None, 'mix': int|None}} do mês."""
+    garantir_tabelas(app)
+    with app.cursor() as cur:
+        cur.execute("SELECT codusur, venda, clientes, mix FROM meta_indicador WHERE anomes = %s", (int(anomes),))
+        return {cu: {'venda': None if v is None else float(v), 'clientes': c, 'mix': m}
+                for cu, v, c, m in cur.fetchall()}
+
+
+def _valor_meta(indicador, v):
+    """Texto/número da tela → valor gravado. Vazio ou 0 = sem meta (None). Negativo → ValueError."""
+    if v in (None, ''):
+        return None
+    try:
+        x = float(str(v).replace(',', '.'))
+    except ValueError:
+        raise ValueError('Meta inválida') from None
+    if x < 0:
+        raise ValueError('Meta não pode ser negativa')
+    if x == 0:
+        return None
+    return round(x, 2) if indicador == 'venda' else int(round(x))
+
+
+def salvar_metas_indicadores(app, anomes, itens, usuario):
+    """itens: [{codusur, venda, clientes, mix}] — o que vier é o valor novo de cada indicador informado
+    (ausente = não mexe). Tudo ou nada. Devolve quantos valores mudaram."""
+    garantir_tabelas(app)
+    anomes = int(anomes)
+    if not (200001 <= anomes <= 209912 and 1 <= anomes % 100 <= 12):
+        raise ValueError('Mês inválido')
+    atuais = metas_indicadores(app, anomes)
+    n = 0
+    try:
+        with app.cursor() as cur:
+            for it in itens:
+                cu = int(it['codusur'])
+                antes = atuais.get(cu, {'venda': None, 'clientes': None, 'mix': None})
+                novo = dict(antes)
+                for ind in INDICADORES:
+                    if ind in it:
+                        novo[ind] = _valor_meta(ind, it[ind])
+                mudou = [ind for ind in INDICADORES if novo[ind] != antes[ind]]
+                if not mudou:
+                    continue
+                if all(novo[i] is None for i in INDICADORES):
+                    cur.execute("DELETE FROM meta_indicador WHERE anomes = %s AND codusur = %s", (anomes, cu))
+                else:
+                    cur.execute("""INSERT INTO meta_indicador (anomes, codusur, venda, clientes, mix, usuario_nome, em)
+                                   VALUES (%s,%s,%s,%s,%s,%s,NOW())
+                                   ON CONFLICT (anomes, codusur) DO UPDATE SET venda = EXCLUDED.venda,
+                                     clientes = EXCLUDED.clientes, mix = EXCLUDED.mix,
+                                     usuario_nome = EXCLUDED.usuario_nome, em = NOW()""",
+                                (anomes, cu, novo['venda'], novo['clientes'], novo['mix'], usuario.get('nome')))
+                for ind in mudou:
+                    cur.execute("""INSERT INTO meta_indicador_hist (anomes, codusur, indicador, antes, depois, usuario_id, usuario_nome)
+                                   VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                                (anomes, cu, ind, antes[ind], novo[ind], usuario.get('id'), usuario.get('nome')))
+                    n += 1
+        app.commit()
+    except Exception:
+        app.rollback()
+        raise
+    return n

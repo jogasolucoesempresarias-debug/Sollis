@@ -6,9 +6,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
 <script src="/static/fetch-resiliente.js"></script>
 <link rel="stylesheet" href="/static/tema.css">
 <script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<script src="/static/chart-tema.js"></script>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
@@ -61,6 +63,44 @@
   .painel { max-height: calc(100vh - 170px); overflow: auto; }
   .painel thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); }
   td.quebra { overflow-wrap: anywhere; min-width: 160px; max-width: 320px; }
+
+  /* Painel por indicador (o de Metas da Multpel): abas, medidor, indicadores do mês, tabela por vendedor */
+  .tabs { display: flex; gap: 8px; margin: 6px 0 16px; flex-wrap: wrap; }
+  .tab { padding: 9px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; cursor: pointer;
+         font-weight: 600; font-size: .88rem; color: var(--text); font-family: inherit; }
+  .tab:hover { border-color: var(--accent); }
+  .tab.active { background: linear-gradient(135deg, rgba(var(--accent-rgb), .15), rgba(var(--accent2-rgb), .15)); border-color: var(--accent); color: var(--accent); }
+  .topo { display: grid; grid-template-columns: 320px 1fr; gap: 14px; margin-bottom: 14px; }
+  @media (max-width: 900px) { .topo { grid-template-columns: 1fr; } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; min-width: 0; }
+  .secao { font-size: .78rem; font-weight: 600; margin-bottom: 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .04em; }
+  .gauge-wrap { position: relative; height: 190px; }
+  .gauge-centro { position: absolute; top: 62%; left: 50%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
+  .gauge-centro .pct { font-size: 1.9rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+  .gauge-centro .lbl { font-size: .72rem; color: var(--text-dim); }
+  .ikpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  @media (max-width: 600px) { .ikpis { grid-template-columns: repeat(2, 1fr); } }
+  .ikpi { background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; padding: 11px 13px; }
+  .ikpi .k-lbl { font-size: .68rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: .03em; margin-bottom: 4px; }
+  .ikpi .k-val { font-size: 1.2rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+  .ikpi .k-sub { font-size: .7rem; color: var(--text-dim); margin-top: 3px; }
+  .badge { padding: 2px 8px; border-radius: 6px; font-size: .74rem; font-weight: 600; font-family: 'JetBrains Mono', monospace; }
+  .b-green { background: rgba(var(--green-rgb), .15); color: var(--green); }
+  .b-yellow { background: rgba(var(--yellow-rgb), .15); color: var(--yellow); }
+  .b-orange { background: rgba(var(--orange-rgb), .15); color: var(--orange); }
+  .b-red { background: rgba(var(--red-rgb), .15); color: var(--red); }
+  tr.total td { font-weight: 700; background: rgba(var(--accent-rgb), .06); border-top: 2px solid var(--border); }
+  tr.semmeta td { color: var(--text-dim); }
+  .aviso { background: rgba(var(--yellow-rgb), .08); border: 1px solid rgba(var(--yellow-rgb), .35); color: var(--text);
+           border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: .84rem; }
+  .ed-fundo { position: fixed; inset: 0; background: rgba(var(--sombra-rgb), .6); z-index: 1100; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .ed-fundo[hidden] { display: none; }
+  .ed { width: min(980px, 96vw); max-height: 92vh; display: flex; flex-direction: column; }
+  .ed input[type=number] { width: 120px; padding: 6px 8px; background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+                           border-radius: 6px; font-family: 'JetBrains Mono', monospace; text-align: right; }
+  .ed input.mudou { border-color: var(--accent); }
+  #toast { position: fixed; bottom: 20px; right: 20px; background: var(--surface); border: 1px solid var(--accent); color: var(--text);
+           padding: 12px 18px; border-radius: 8px; display: none; z-index: 1200; }
 </style>
 </head>
 <!-- Sem dado embutido: tudo vem de /api/metas/produtos (protegido; vendedor só vê a própria meta). -->
@@ -69,23 +109,92 @@
 <script src="/static/joga-header.js"></script>
 
 <div class="container">
-  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
-    <div><h2>Metas por produto</h2>
-    <div class="sub" id="sub">Meta em quantidade por produto: a da "Tabela de preços e metas", ajustável por vendedor e mês. Projeção pelo ritmo dos dias úteis do mês.</div></div>
-    <a href="/admin/equipe#metas" class="btn-sm" data-so-admin hidden style="text-decoration:none">✎ Lançar metas do mês</a>
+  <div>
+  <div class="sub" id="sub">Meta do mês por vendedor em <b>venda</b>, <b>clientes positivados</b> e <b>mix</b> de produtos, e meta em
+    quantidade <b>por produto</b>. Projeção pelo ritmo dos dias úteis do mês.</div></div>
+  <div class="tabs" id="tabs">
+    <button class="tab" data-aba="venda" onclick="trocarAba('venda')">Venda</button>
+    <button class="tab" data-aba="clientes" onclick="trocarAba('clientes')">Clientes</button>
+    <button class="tab" data-aba="mix" onclick="trocarAba('mix')">Mix</button>
+    <button class="tab" data-aba="produto" onclick="trocarAba('produto')">Por produto</button>
   </div>
   <div class="filtros">
     <div><label>Mês</label><select id="mes" onchange="carregar()"></select></div>
     <div id="boxVend"><label>Vendedor</label><select id="vend" onchange="carregar()"><option value="">Empresa (todos)</option></select></div>
+    <button class="btn-sm" id="btnEditarInd" data-so-admin hidden onclick="abrirEditor()" style="border-color:var(--accent);color:var(--accent)">✏️ Editar metas</button>
+    <a href="/admin/equipe#metas" class="btn-sm" id="btnEditarProd" data-so-admin hidden style="text-decoration:none">✎ Lançar metas por produto</a>
+    <span class="meta" id="diasInfo" style="margin-left:auto;align-self:center"></span>
   </div>
-  <div class="kpis" id="kpis"></div>
-  <div class="painel"><table>
-    <thead><tr><th>Produto</th><th class="num">Meta</th><th class="num">Realizado</th><th>Atingido</th>
-      <th class="num">Projeção</th><th class="num">Falta / dia útil</th><th class="num" id="thBat">Vendedores na meta</th></tr></thead>
-    <tbody id="corpo"><tr><td colspan="7" class="vazio">Carregando…</td></tr></tbody>
-  </table></div>
-  <div class="nota" id="nota"></div>
+
+  <!-- Venda · Clientes · Mix (painel de Metas da Multpel) -->
+  <div id="viewInd">
+    <div class="aviso" id="avisoInd" hidden></div>
+    <div class="topo">
+      <div class="card">
+        <div class="secao" id="gaugeTitulo">Realizado × meta</div>
+        <div class="gauge-wrap"><canvas id="gauge"></canvas>
+          <div class="gauge-centro"><div class="pct" id="gaugePct">—</div><div class="lbl">da meta</div></div></div>
+        <div style="text-align:center;font-size:.8rem;color:var(--text-dim);margin-top:4px" id="gaugeSub"></div>
+      </div>
+      <div class="card">
+        <div class="secao">Indicadores do mês</div>
+        <div class="ikpis" id="ikpis"></div>
+        <div style="height:150px;margin-top:12px" id="serieBox"><canvas id="serie"></canvas></div>
+      </div>
+    </div>
+    <div class="painel"><table>
+      <thead><tr><th>Vendedor</th><th class="num">Meta</th><th class="num">Realizado</th><th class="num">%</th>
+        <th class="num">Falta</th><th class="num">Falta / dia útil</th><th class="num">Projeção</th><th class="num">% Proj.</th></tr></thead>
+      <tbody id="corpoInd"><tr><td colspan="8" class="vazio">Carregando…</td></tr></tbody>
+    </table></div>
+    <div class="nota" id="notaInd"></div>
+  </div>
+
+  <!-- Por produto (meta em quantidade da tabela de preços) -->
+  <div id="viewProd" hidden>
+    <div class="kpis" id="kpis"></div>
+    <div class="painel"><table>
+      <thead><tr><th>Produto</th><th class="num">Meta</th><th class="num">Realizado</th><th>Atingido</th>
+        <th class="num">Projeção</th><th class="num">Falta / dia útil</th><th class="num" id="thBat">Vendedores na meta</th></tr></thead>
+      <tbody id="corpo"><tr><td colspan="7" class="vazio">Carregando…</td></tr></tbody>
+    </table></div>
+    <div class="nota" id="nota"></div>
+  </div>
 </div>
+
+<!-- Editor das metas de venda, clientes e mix (só admin) -->
+<div class="ed-fundo" id="edFundo" hidden onclick="if (event.target === this) fecharEditor()">
+  <div class="card ed">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+      <div class="secao" id="edTitulo" style="margin:0">Editar metas</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn-sm" style="border-color:var(--green);color:var(--green);font-weight:600" onclick="salvarEditor()">💾 Salvar metas</button>
+        <button class="btn-sm" onclick="fecharEditor()">Fechar</button>
+      </div>
+    </div>
+    <div class="filtros" style="margin-bottom:10px">
+      <div><label>Sugestão pelo histórico</label><select id="edMetodo" style="min-width:200px">
+        <option value="media_3m">Média dos 3 meses anteriores</option>
+        <option value="ano_anterior">Mesmo mês do ano anterior</option></select></div>
+      <div><label>Crescimento %</label><input id="edCresc" type="number" value="0" step="5" style="width:90px"></div>
+      <button class="btn-sm" onclick="sugerirTodos()">📊 Sugerir para todos</button>
+      <button class="btn-sm" id="edCopiar" onclick="copiarAnterior()">Copiar do mês anterior</button>
+      <span class="dim" id="edInfo" style="align-self:center"></span>
+    </div>
+    <div style="overflow:auto;flex:1">
+      <table>
+        <thead><tr><th>Vendedor</th><th class="num">Venda (R$)</th><th class="num">Clientes</th><th class="num">Mix</th>
+          <th class="num">Venda no mês</th><th></th></tr></thead>
+        <tbody id="edCorpo"></tbody>
+        <tfoot><tr class="total"><td>Soma digitada <span class="dim" id="edPreench"></span></td>
+          <td class="num" id="edTotVenda">—</td><td class="num" id="edTotCli">—</td><td class="num" id="edTotMix">—</td><td colspan="2"></td></tr></tfoot>
+      </table>
+    </div>
+    <div class="nota">Vazio ou 0 = sem meta naquele indicador. A sugestão é um ponto de partida (o que o vendedor fez); revise antes de salvar.
+      Clientes e mix são contagens: a soma da equipe passa do total da empresa quando dois vendedores atendem o mesmo cliente.</div>
+  </div>
+</div>
+<div id="toast"></div>
 
 <div id="gav"><div class="fundo" onclick="fechar()"></div><div class="gaveta" id="gaveta"></div></div>
 
@@ -106,7 +215,222 @@ function barra(pct, proj) {
     <span class="${classe(pct)}" style="font-family:'JetBrains Mono',monospace;font-size:.8rem;min-width:40px;text-align:right">${PCT(pct)}</span></div>`;
 }
 
-async function carregar() {
+// ── Abas: Venda · Clientes · Mix (painel de Metas da Multpel) e Por produto ──
+const IND = { venda: { nome: 'Venda', moeda: true }, clientes: { nome: 'Clientes', moeda: false }, mix: { nome: 'Mix', moeda: false } };
+const BRL = v => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+const PCT1 = v => v == null ? '—' : (v * 100).toFixed(1).replace('.', ',') + '%';
+let aba = ['venda', 'clientes', 'mix', 'produto'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'venda';
+let dInd = null;
+let ehAdmin = false;
+fetch('/api/me', {credentials: 'same-origin'}).then(r => r.json()).then(j => { ehAdmin = j.role === 'admin'; if (dInd) renderInd(); }).catch(() => {});
+const _charts = {};
+function drawChart(id, cfg) { if (_charts[id]) _charts[id].destroy(); _charts[id] = new Chart(document.getElementById(id), cfg); }
+
+function trocarAba(a) {
+  const mudouVisao = (a === 'produto') !== (aba === 'produto');
+  aba = a;
+  history.replaceState(null, '', '#' + a);
+  document.querySelectorAll('#tabs .tab').forEach(t => t.classList.toggle('active', t.dataset.aba === a));
+  document.getElementById('viewInd').hidden = a === 'produto';
+  document.getElementById('viewProd').hidden = a !== 'produto';
+  document.getElementById('btnEditarInd').style.display = a === 'produto' ? 'none' : '';
+  document.getElementById('btnEditarProd').style.display = a === 'produto' ? '' : 'none';
+  if (mudouVisao || (a === 'produto' ? !dados : !dInd)) carregar(); else renderInd();
+}
+
+function carregar() { return aba === 'produto' ? carregarProd() : carregarInd(); }
+
+function popularFiltros(meses, anomes, vendedores, codusur) {
+  const sm = document.getElementById('mes'), sv = document.getElementById('vend');
+  if (!sm.options.length) sm.innerHTML = meses.map(m => `<option value="${m}" ${m === anomes ? 'selected' : ''}>${rotMes(m)}</option>`).join('');
+  if (sv.options.length <= 1) sv.innerHTML += (vendedores || []).map(v => `<option value="${v.codusur}">${esc(v.nome)}</option>`).join('');
+  if (codusur && sv.value !== String(codusur)) { sv.value = String(codusur); if (!sv.value) document.getElementById('boxVend').hidden = true; }
+}
+
+function fmtI(ind, v, dec) {
+  if (v == null) return '—';
+  if (IND[ind].moeda) return BRL(v);
+  return (Number(v) || 0).toLocaleString('pt-BR', { maximumFractionDigits: dec ? 1 : 0 });
+}
+const corB = p => p == null ? '' : p >= 1 ? 'b-green' : p >= .8 ? 'b-yellow' : p >= .5 ? 'b-orange' : 'b-red';
+const badge = p => p == null ? '<span class="dim">—</span>' : `<span class="badge ${corB(p)}">${PCT1(p)}</span>`;
+
+async function carregarInd() {
+  const p = new URLSearchParams();
+  const sm = document.getElementById('mes'), sv = document.getElementById('vend');
+  if (sm.value) p.set('anomes', sm.value);
+  if (sv.value) p.set('codusur', sv.value);
+  try {
+    const r = await fetch('/api/metas/indicadores?' + p, {credentials: 'same-origin'});
+    dInd = await r.json();
+    if (!r.ok || !dInd.ok) throw new Error(dInd.error || 'Erro ' + r.status);
+  } catch (e) { document.getElementById('corpoInd').innerHTML = `<tr><td colspan="8" class="vazio">${esc(e.message)}</td></tr>`; return; }
+  popularFiltros(dInd.meses, dInd.anomes, dInd.vendedores_opcoes, dInd.codusur);
+  renderInd();
+}
+
+function renderInd() {
+  const d = dInd; if (!d) return;
+  const m = aba, t = d.total[m], dias = d.dias;
+  document.getElementById('diasInfo').textContent =
+    `Dias úteis: ${dias.decorridos} de ${dias.mes} · ${dias.restantes} restantes · vendas até ${new Date(d.vendas_ate + 'T12:00').toLocaleDateString('pt-BR')}`;
+  const quem = d.codusur ? (d.vendedor_nome || 'vendedor') : 'equipe';
+  const av = document.getElementById('avisoInd');
+  av.hidden = d.tem_meta;
+  av.innerHTML = `Nenhuma meta de venda, clientes ou mix lançada para ${rotMes(d.anomes)}` +
+    (!ehAdmin ? ' — o administrador lança em Metas.' : ' — use <b>✏️ Editar metas</b> (dá para partir da sugestão pelo histórico).') +
+    ' Abaixo, o realizado do mês.';
+  document.getElementById('gaugeTitulo').textContent = `${IND[m].nome} — realizado × meta (${quem})`;
+  document.getElementById('gaugePct').textContent = PCT1(t.pct_realizado);
+  document.getElementById('gaugeSub').innerHTML = t.meta ? `${fmtI(m, t.realizado)} <span class="dim">de</span> ${fmtI(m, t.meta)}` : `${fmtI(m, t.realizado)} · sem meta`;
+  const real = t.realizado || 0, meta = t.meta || 0;
+  const corG = t.pct_realizado == null ? '#64748b' : t.pct_realizado >= 1 ? '#34d399' : t.pct_realizado >= .8 ? '#fbbf24' : t.pct_realizado >= .5 ? '#fb923c' : '#f87171';
+  drawChart('gauge', { type: 'doughnut',
+    data: { datasets: [{ data: meta > 0 ? [Math.min(real, meta), Math.max(0, meta - real)] : [0, 1],
+      backgroundColor: [corG, 'rgba(100,116,139,.25)'], borderWidth: 0 }] },
+    options: { responsive: true, maintainAspectRatio: false, cutout: '72%', rotation: -90, circumference: 180,
+      plugins: { legend: { display: false }, tooltip: { enabled: false } }, animation: { duration: 300 } } });
+  const ks = [
+    ['Meta', fmtI(m, t.meta || null), m === 'venda' ? 'R$ no mês' : (m === 'clientes' ? 'clientes que compram no mês' : 'produtos diferentes no mês')],
+    ['Realizado', fmtI(m, t.realizado), t.meta ? PCT1(t.pct_realizado) + ' da meta' : ''],
+    ['Falta', t.meta ? fmtI(m, t.falta) : '—', ''],
+    ['Projeção', fmtI(m, t.projecao), t.meta ? PCT1(t.pct_projecao) + ' da meta' : 'no ritmo dos dias úteis'],
+    ['Falta por dia útil', t.meta ? fmtI(m, t.necessidade_dia, true) : '—', `${dias.restantes} dias úteis restantes`],
+    ['Vendedores', String(d.vendedores.length), d.vendedores.filter(v => (v[m].pct_realizado || 0) >= 1).length + ' já bateram'],
+  ];
+  document.getElementById('ikpis').innerHTML = ks.map(k =>
+    `<div class="ikpi"><div class="k-lbl">${k[0]}</div><div class="k-val">${k[1]}</div><div class="k-sub">${k[2]}</div></div>`).join('');
+  const box = document.getElementById('serieBox');
+  box.style.display = m === 'venda' && d.serie.length ? '' : 'none';
+  if (m === 'venda' && d.serie.length) {
+    drawChart('serie', { type: 'bar',
+      data: { labels: d.serie.map(x => x.data.slice(8) + '/' + x.data.slice(5, 7)),
+        datasets: [{ label: 'Venda no dia', data: d.serie.map(x => x.venda), backgroundColor: '#38bdf8' }] },
+      options: { responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => BRL(c.parsed.y) } } },
+        scales: { y: { beginAtZero: true, ticks: { callback: v => BRL(v) } } } } });
+  }
+  const linha = (nome, l, cls) => `<tr class="${cls || ''}"><td>${nome}</td>
+    <td class="num">${l.meta ? fmtI(m, l.meta) : '—'}</td><td class="num">${fmtI(m, l.realizado)}</td><td class="num">${badge(l.pct_realizado)}</td>
+    <td class="num">${l.meta ? fmtI(m, l.falta) : '—'}</td><td class="num">${l.meta ? fmtI(m, l.necessidade_dia, true) : '—'}</td>
+    <td class="num">${fmtI(m, l.projecao)}</td><td class="num">${badge(l.pct_projecao)}</td></tr>`;
+  let html = d.vendedores.map(v => linha(esc(v.nome) + (v[m].meta ? '' : ' <span class="dim">· sem meta</span>'), v[m], v[m].meta ? '' : 'semmeta')).join('');
+  if (d.vendedores.length > 1) html += linha('TOTAL', t, 'total');
+  document.getElementById('corpoInd').innerHTML = html || '<tr><td colspan="8" class="vazio">Nenhum vendedor recebe meta.</td></tr>';
+  const fora = d.venda_fora_da_meta;
+  document.getElementById('notaInd').innerHTML =
+    `A meta é <b>por vendedor, por mês</b> (✏️ Editar metas). Projeção = realizado ÷ dias úteis decorridos × dias úteis do mês. ` +
+    (m === 'venda' ? 'Venda = valor das notas do mês. ' : m === 'clientes' ? 'Clientes = clientes diferentes que compraram no mês. ' : 'Mix = produtos diferentes vendidos no mês. ') +
+    (m !== 'venda' ? 'No total, cada cliente/produto conta uma vez — por isso ele não é a soma das linhas. ' : '') +
+    'A venda da carteira compartilhada (dupla) conta para quem tirou o pedido no app.' +
+    (fora ? ` Fora do total: ${BRL(fora)} de venda sem vendedor na meta (dupla sem pedido no app, quem está fora da meta).` : '');
+}
+
+// ── Editor (admin): metas de venda, clientes e mix por vendedor ──
+let edVend = [], edSug = null, edSugChave = '';
+function toast(msg, tipo) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.display = 'block';
+  t.style.borderColor = tipo === 'err' ? 'var(--red)' : tipo === 'ok' ? 'var(--green)' : 'var(--accent)';
+  clearTimeout(t._t); t._t = setTimeout(() => t.style.display = 'none', 4000);
+}
+const mesAnterior = am => (am % 100 === 1 ? am - 89 : am - 1);
+async function abrirEditor() {
+  const am = +document.getElementById('mes').value;
+  document.getElementById('edTitulo').textContent = `Metas de ${rotMes(am)} — venda, clientes e mix por vendedor`;
+  document.getElementById('edCopiar').textContent = `Copiar de ${rotMes(mesAnterior(am))}`;
+  document.getElementById('edFundo').hidden = false;
+  document.getElementById('edCorpo').innerHTML = '<tr><td colspan="6" class="vazio">Carregando…</td></tr>';
+  edSug = null;
+  try {
+    const r = await fetch('/api/admin/metas/indicadores?anomes=' + am, {credentials: 'same-origin'});
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Erro ' + r.status);
+    edVend = j.vendedores;
+  } catch (e) { toast('Erro ao carregar: ' + e.message, 'err'); return; }
+  const inp = (cod, ind, v) => `<input type="number" min="0" step="${ind === 'venda' ? 100 : 1}" id="ed_${ind}_${cod}" data-orig="${v ?? ''}"
+     value="${v ?? ''}" placeholder="sem meta" oninput="somarEditor()">`;
+  document.getElementById('edCorpo').innerHTML = edVend.map(v => `<tr>
+    <td>${esc(v.nome)}</td><td class="num">${inp(v.codusur, 'venda', v.venda)}</td>
+    <td class="num">${inp(v.codusur, 'clientes', v.clientes)}</td><td class="num">${inp(v.codusur, 'mix', v.mix)}</td>
+    <td class="num dim">${BRL(v.venda_real)}</td>
+    <td><button class="btn-sm" style="padding:4px 8px" title="Sugerir pelo histórico deste vendedor" onclick="sugerirLinha(${v.codusur})">📊</button></td></tr>`).join('')
+    || '<tr><td colspan="6" class="vazio">Nenhum vendedor recebe meta (Equipe e metas).</td></tr>';
+  document.getElementById('edInfo').textContent = `${edVend.length} vendedores`;
+  somarEditor();
+}
+function fecharEditor() { document.getElementById('edFundo').hidden = true; }
+function valorEd(cod, ind) { const e = document.getElementById(`ed_${ind}_${cod}`); return e ? e.value.trim() : ''; }
+function somarEditor() {
+  let tv = 0, tc = 0, tm = 0, n = 0;
+  for (const v of edVend) {
+    const a = +valorEd(v.codusur, 'venda') || 0, b = +valorEd(v.codusur, 'clientes') || 0, c = +valorEd(v.codusur, 'mix') || 0;
+    tv += a; tc += b; tm += c; if (a || b || c) n++;
+    for (const ind of ['venda', 'clientes', 'mix']) {
+      const e = document.getElementById(`ed_${ind}_${v.codusur}`);
+      if (e) e.classList.toggle('mudou', e.value.trim() !== String(e.dataset.orig));
+    }
+  }
+  document.getElementById('edTotVenda').textContent = BRL(tv);
+  document.getElementById('edTotCli').textContent = tc.toLocaleString('pt-BR');
+  document.getElementById('edTotMix').textContent = tm.toLocaleString('pt-BR');
+  document.getElementById('edPreench').textContent = `(${n} de ${edVend.length} com meta)`;
+}
+async function _sugestoes() {
+  const am = document.getElementById('mes').value, met = document.getElementById('edMetodo').value;
+  const cr = (parseFloat(document.getElementById('edCresc').value) || 0) / 100;
+  const chave = `${am}|${met}|${cr}`;
+  if (edSug && edSugChave === chave) return edSug;
+  const r = await fetch(`/api/admin/metas/indicadores/sugestao?anomes=${am}&metodo=${met}&crescimento=${cr}`, {credentials: 'same-origin'});
+  const j = await r.json();
+  if (!r.ok || !j.ok) throw new Error(j.error || 'Erro ' + r.status);
+  edSug = j.sugestao; edSugChave = chave;
+  return edSug;
+}
+function _aplicar(cod, s) {
+  if (!s) return;
+  for (const ind of ['venda', 'clientes', 'mix']) {
+    const e = document.getElementById(`ed_${ind}_${cod}`);
+    if (e) e.value = s[ind] ? (ind === 'venda' ? Math.round(s[ind]) : s[ind]) : '';
+  }
+}
+async function sugerirLinha(cod) {
+  try { const s = await _sugestoes(); _aplicar(cod, s[String(cod)]); somarEditor(); }
+  catch (e) { toast('Sugestão falhou: ' + e.message, 'err'); }
+}
+async function sugerirTodos() {
+  try { const s = await _sugestoes(); edVend.forEach(v => _aplicar(v.codusur, s[String(v.codusur)])); somarEditor();
+        toast('Sugestões aplicadas — revise e salve', 'ok'); }
+  catch (e) { toast('Sugestão falhou: ' + e.message, 'err'); }
+}
+async function copiarAnterior() {
+  const ant = mesAnterior(+document.getElementById('mes').value);
+  try {
+    const r = await fetch('/api/admin/metas/indicadores?anomes=' + ant, {credentials: 'same-origin'});
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Erro ' + r.status);
+    const por = Object.fromEntries(j.vendedores.map(v => [v.codusur, v]));
+    edVend.forEach(v => _aplicar(v.codusur, por[v.codusur] || {}));
+    somarEditor();
+    toast(`Metas de ${rotMes(ant)} copiadas — revise e salve`, 'ok');
+  } catch (e) { toast('Não deu para copiar: ' + e.message, 'err'); }
+}
+async function salvarEditor() {
+  const am = +document.getElementById('mes').value;
+  const metas = edVend.map(v => ({ codusur: v.codusur, venda: valorEd(v.codusur, 'venda'),
+    clientes: valorEd(v.codusur, 'clientes'), mix: valorEd(v.codusur, 'mix') }));
+  try {
+    const r = await fetch('/api/admin/metas/indicadores', { method: 'PUT', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ anomes: am, metas }) });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Erro ' + r.status);
+    toast(j.alteradas ? `${j.alteradas} meta(s) alterada(s)` : 'Nada mudou', 'ok');
+    fecharEditor();
+    carregarInd();
+  } catch (e) { toast('Erro ao salvar: ' + e.message, 'err'); }
+}
+
+async function carregarProd() {
   const corpo = document.getElementById('corpo');
   const p = new URLSearchParams();
   const sm = document.getElementById('mes'), sv = document.getElementById('vend');
@@ -118,9 +442,8 @@ async function carregar() {
     if (!r.ok || !dados.ok) throw new Error(dados.error || 'Erro ' + r.status);
   } catch (e) { corpo.innerHTML = `<tr><td colspan="7" class="vazio">${esc(e.message)}</td></tr>`; return; }
   const d = dados;
-  if (!sm.options.length) sm.innerHTML = d.meses.map(m => `<option value="${m}" ${m === d.anomes ? 'selected' : ''}>${rotMes(m)}</option>`).join('');
-  if (sv.options.length <= 1) sv.innerHTML += d.vendedores_com_meta.map(v => `<option value="${v.codusur}">${esc(v.nome)}</option>`).join('');
-  if (d.codusur && sv.value !== String(d.codusur)) { sv.value = String(d.codusur); if (!sv.value) document.getElementById('boxVend').hidden = true; }
+  popularFiltros(d.meses, d.anomes, d.vendedores_com_meta, d.codusur);
+  document.getElementById('diasInfo').textContent = `Dias úteis: ${d.dias.decorridos} de ${d.dias.mes} · ${d.dias.restantes} restantes`;
   const empresa = !d.codusur;
   document.getElementById('thBat').style.display = empresa && d.escopo === 'vendedor' ? '' : 'none';
   const r = d.resumo, dias = d.dias;
@@ -162,8 +485,8 @@ function abrir(codprod) {
     </tbody></table></div>`;
 }
 function fechar() { document.getElementById('gav').classList.remove('aberta'); }
-document.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });
-carregar();
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { fechar(); fecharEditor(); } });
+trocarAba(aba);
 </script>
 </body>
 </html>

@@ -69,7 +69,7 @@ paisagem não deixa mais a fileira de gráficos para fora da tela.
 | Dashboard | `/` | Venda, clientes positivados, ticket, mix (produtos por cliente), clientes novos **no período escolhido**; venda mês a mês com o ano anterior, crescimento contra o mesmo período do ano anterior (receita, clientes, mix = pares cliente × produto — segue o período), maiores departamentos, vendedores e clientes |
 | Pedidos | `/pedidos` | Pedidos tirados no app (ou pelo botão "Novo pedido"): quanto entrou, faturado, em aberto, aguardando autorização de preço, cancelados, tempo até faturar, semana a semana, por vendedor, produtos mais pedidos e a lista (abre no Faturamento). Período pela data do pedido; vendedor vê só os dele |
 | Carteira | `/carteira` | Carteira por RFM (clientes com compra em 24 meses e, ao lado, quantos compraram em 12 — a base do Gerencial), ficha do cliente, **quem atender hoje** (pelo ciclo de recompra) e plano por cliente (CRM leve). Pedido do app mais novo que a última nota da base aparece na linha ("🧾 faturado no app" / "🛒 pedido no app"): a venda só entra nos números depois da carga da madrugada |
-| Metas | `/metas` | Meta em quantidade por produto: realizado, % atingido, projeção por dias úteis, falta por dia; empresa e por vendedor. A meta de cada vendedor é a da tabela de preços ou a ajustada no mês em **Equipe e metas**; na visão da empresa, a soma das metas de quem recebe meta. Dupla não tem meta: a venda da carteira compartilhada conta para quem tirou o pedido no app (NF do pedido faturado); sem pedido do app, fica na dupla |
+| Metas | `/metas` | Abas **Venda · Clientes · Mix** (o painel de Metas da Multpel): meta do mês por vendedor em venda (R$), clientes positivados e mix de produtos, com medidor, realizado, falta, falta por dia útil, projeção, venda por dia e tabela por vendedor com total; editor só admin (✏️ Editar metas) com sugestão pelo histórico (média de 3 meses ou mesmo mês do ano anterior, + crescimento) e cópia do mês anterior. Rentabilidade fica de fora (base sem custo). Clientes e mix contam distinto: o total não é a soma das linhas. Aba **Por produto**: meta em quantidade por produto: realizado, % atingido, projeção por dias úteis, falta por dia; empresa e por vendedor. A meta de cada vendedor é a da tabela de preços ou a ajustada no mês em **Equipe e metas**; na visão da empresa, a soma das metas de quem recebe meta. Dupla não tem meta: a venda da carteira compartilhada conta para quem tirou o pedido no app (NF do pedido faturado); sem pedido do app, fica na dupla |
 | Faturamento | `/faturamento` | Fila dos pedidos do app: faturar (total/parcial), cancelar, cadastro do cliente novo para o ERP, histórico |
 | Cadastros | `/cadastros` | Cadastro de clientes (ERP + correções), clientes novos do app × ERP, divergências, "a atualizar no Athenas" |
 | Vendedores | `/vendedores` | Ranking e indicadores no período escolhido e clientes positivados mês a mês **dos vendedores filtrados**; lista de vendedores no filtro — com um só, o gráfico vira a venda dele mês a mês; **PDF** com o que está na tela (`/api/vendedores/pdf`); cockpit individual em `/vendedor/<cod>` (venda e positivação mês a mês com o ano anterior) |
@@ -270,6 +270,14 @@ app e a carga da planilha **reaplica** (antes das trocas de vendedor):
 - **Metas do mês** (`meta_mensal`): grade produto × vendedor. Célula vazia = meta padrão da tabela de preços;
   número = ajuste daquele vendedor no mês; `0` = sem meta no produto. "Copiar ajustes do mês anterior".
   Histórico em `meta_mensal_hist`; equipe em `vendedor_cadastro_hist` (os dois entram no Registro).
+
+### Metas por indicador (`/metas`, abas Venda · Clientes · Mix)
+
+Meta do mês por vendedor em `meta_indicador` (banco do app; vazio ou 0 = sem meta), histórico em
+`meta_indicador_hist` (aparece no Registro, área "Metas do mês"). Quem recebe meta e a venda da dupla seguem a
+mesma régua das metas por produto (`_universo_meta`, nota do pedido do app). Realizado = notas do mês na base de
+vendas; projeção = realizado ÷ dias úteis decorridos × dias úteis do mês (`metas.py`). Rotas: `/api/metas/indicadores`
+(painel; vendedor vê só o dele), `/api/admin/metas/indicadores` (GET editor, PUT salvar) e `.../sugestao`.
 
 ### Limite de comissão (preço mínimo)
 

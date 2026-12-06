@@ -11091,6 +11091,7 @@ def _detalhe_legivel(det):
     return (' · '.join(partes) or None), motivo
 
 
+_IND_META = {'#venda': 'meta de venda (R$)', '#clientes': 'meta de clientes', '#mix': 'meta de mix'}
 _AREAS_REG = {'precos': 'Preços', 'condicoes': 'Condições', 'regras': 'Regras comerciais', 'usuarios': 'Usuários',
               'cadastro': 'Cadastro de cliente', 'vendedor': 'Vendedor do cliente', 'pedidos': 'Pedidos',
               'contatos': 'Contatos e retornos', 'equipe': 'Equipe de vendas', 'metas': 'Metas do mês',
@@ -11138,12 +11139,19 @@ def api_admin_registro():
         'equipe': ("""SELECT em, usuario_nome, 'equipe', codusur::text, acao, NULL, detalhe, NULL, NULL
                       FROM vendedor_cadastro_hist WHERE em::date BETWEEN %s AND %s""",
                    "coalesce(usuario_nome,'')||' '||acao||' '||coalesce(detalhe,'')||' '||codusur::text"),
-        'metas': ("""SELECT em, usuario_nome, 'metas', codusur::text || '|' || codprod::text,
-                     'Meta de ' || substr(anomes::text, 5, 2) || '/' || substr(anomes::text, 1, 4),
-                     coalesce(CASE WHEN antes = 0 THEN '0' ELSE rtrim(rtrim(antes::text, '0'), '.') END, 'padrão da tabela'),
-                     coalesce(CASE WHEN depois = 0 THEN '0' ELSE rtrim(rtrim(depois::text, '0'), '.') END, 'padrão da tabela'), NULL, NULL
-                     FROM meta_mensal_hist WHERE em::date BETWEEN %s AND %s""",
-                  "coalesce(usuario_nome,'')||' '||codusur::text||' '||codprod::text"),
+        # metas por produto (meta_mensal_hist) e por indicador (meta_indicador_hist: alvo "vendedor|#indicador")
+        'metas': ("""SELECT em, usuario_nome, 'metas', alvo, oque, antes, depois, NULL, NULL FROM (
+                     SELECT em, usuario_nome, codusur::text || '|' || codprod::text alvo,
+                       'Meta de ' || substr(anomes::text, 5, 2) || '/' || substr(anomes::text, 1, 4) oque,
+                       coalesce(CASE WHEN antes = 0 THEN '0' ELSE rtrim(rtrim(antes::text, '0'), '.') END, 'padrão da tabela') antes,
+                       coalesce(CASE WHEN depois = 0 THEN '0' ELSE rtrim(rtrim(depois::text, '0'), '.') END, 'padrão da tabela') depois
+                     FROM meta_mensal_hist
+                     UNION ALL
+                     SELECT em, usuario_nome, codusur::text || '|#' || indicador,
+                       'Meta de ' || substr(anomes::text, 5, 2) || '/' || substr(anomes::text, 1, 4),
+                       coalesce(rtrim(rtrim(antes::text, '0'), '.'), 'sem meta'), coalesce(rtrim(rtrim(depois::text, '0'), '.'), 'sem meta')
+                     FROM meta_indicador_hist) m WHERE em::date BETWEEN %s AND %s""",
+                  "coalesce(usuario_nome,'')||' '||alvo"),
         'acessos': ("""SELECT l.acessado_em, coalesce(u.nome, l.parametros::text), 'acessos', NULL,
                        CASE l.rota WHEN 'login:sucesso' THEN 'Entrou' WHEN 'login:senha_incorreta' THEN 'Senha errada'
                          WHEN 'login:email_inexistente' THEN 'E-mail não cadastrado' ELSE replace(l.rota, 'login:', 'Login: ') END,
@@ -11214,7 +11222,8 @@ def api_admin_registro():
             alvo = f"{vnomes.get(alvo) or 'vendedor'} (cód. {alvo})"
         if ar == 'metas':
             cu, cp = (alvo or '|').split('|', 1)
-            alvo = f"{vnomes.get(cu) or 'vendedor ' + cu} · {pnomes.get(cp) or 'produto ' + cp}"
+            item = _IND_META.get(cp) if cp.startswith('#') else (pnomes.get(cp) or 'produto ' + cp)
+            alvo = f"{vnomes.get(cu) or 'vendedor ' + cu} · {item or cp}"
         if ar == 'cadastro':
             oque = cad_mod.ROTULOS.get(oque, oque)
         if ar == 'pedidos':
@@ -11284,6 +11293,36 @@ def _tomador_por_nota():
     return out
 
 
+def _dias_meta(cur, ini, fim, ref):
+    """(dias úteis do mês, decorridos até o dado, restantes) pelo calendário da base (ehdiameta). Mês sem
+    calendário na base (o mês que vem, para lançar a meta antes) → dias de semana."""
+    cur.execute("SELECT count(*) FILTER (WHERE ehdiameta = 'S'), "
+                "count(*) FILTER (WHERE ehdiameta = 'S' AND data <= %s), count(*) FROM calendario WHERE data BETWEEN %s AND %s",
+                (ref, ini, fim))
+    dias_mes, dias_dec, linhas = cur.fetchone()
+    if not linhas:
+        dias = [ini + timedelta(days=i) for i in range((fim - ini).days + 1)]
+        dias_mes = sum(1 for d in dias if d.weekday() < 5)
+        dias_dec = sum(1 for d in dias if d.weekday() < 5 and d <= ref)
+    dias_dec = dias_mes if fim < ref else (0 if ini > ref else dias_dec)
+    return dias_mes, dias_dec, max(0, dias_mes - dias_dec)
+
+
+def _universo_meta(cur, fora_meta):
+    """(vendedores que recebem meta, duplas) — régua única das metas por produto e por indicador."""
+    duplas = _duplas()
+    cur.execute("SELECT DISTINCT codusur1 FROM pcclient WHERE codusur1 IS NOT NULL")
+    vendedores = {v for (v,) in cur.fetchall() if v not in VENDEDORES_TECNICOS and v not in duplas}
+    # dupla não tem meta própria; os membros têm (mesmo que não tenham carteira só deles)
+    vendedores = vendedores | ({m for ms in duplas.values() for m in ms} - set(VENDEDORES_TECNICOS))
+    # vendedor cadastrado na plataforma (ainda sem carteira) também recebe meta; desativado e "fora da meta" não
+    cur.execute("SELECT codusur FROM pcusuari WHERE coalesce(bloqueio, 'N') <> 'S'")
+    ativos_base = {v for (v,) in cur.fetchall()}
+    cad_equipe = {cu for cu in ativos_base if cu in _vendedores_cadastrados_aqui()}
+    vendedores = sorted(((vendedores | cad_equipe) & ativos_base) - fora_meta - set(VENDEDORES_TECNICOS) - set(duplas))
+    return vendedores, duplas
+
+
 @app.route('/api/metas/produtos')
 @login_required
 def api_metas_produtos():
@@ -11320,21 +11359,8 @@ def api_metas_produtos():
     metas = [p for p in produtos_tab if p['meta'] > 0 or p['codprod'] in com_ajuste]
     vmap = _carregar_vendedores_map() or {}
     with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
-        cur.execute("SELECT count(*) FILTER (WHERE ehdiameta = 'S'), "
-                    "count(*) FILTER (WHERE ehdiameta = 'S' AND data <= %s) FROM calendario WHERE data BETWEEN %s AND %s",
-                    (ref, ini, fim))
-        dias_mes, dias_dec = cur.fetchone()
-        dias_dec = dias_mes if fim < ref else (0 if ini > ref else dias_dec)
-        duplas = _duplas()
-        cur.execute("SELECT DISTINCT codusur1 FROM pcclient WHERE codusur1 IS NOT NULL")
-        vendedores = {v for (v,) in cur.fetchall() if v not in VENDEDORES_TECNICOS and v not in duplas}
-        # dupla não tem meta própria; os membros têm (mesmo que não tenham carteira só deles)
-        vendedores = vendedores | ({m for ms in duplas.values() for m in ms} - set(VENDEDORES_TECNICOS))
-        # vendedor cadastrado na plataforma (ainda sem carteira) também recebe meta; desativado e "fora da meta" não
-        cur.execute("SELECT codusur FROM pcusuari WHERE coalesce(bloqueio, 'N') <> 'S'")
-        ativos_base = {v for (v,) in cur.fetchall()}
-        cad_equipe = {cu for cu in ativos_base if cu in _vendedores_cadastrados_aqui()}
-        vendedores = sorted(((vendedores | cad_equipe) & ativos_base) - fora_meta - set(VENDEDORES_TECNICOS) - set(duplas))
+        dias_mes, dias_dec, _ = _dias_meta(cur, ini, fim, ref)
+        vendedores, duplas = _universo_meta(cur, fora_meta)
         cur.execute("SELECT codprod, codusur, codfilial, numnota, sum(qt) FROM faturamento_vendas "
                     "WHERE codoper = 'S' AND dtsaida BETWEEN %s AND %s AND codprod = ANY(%s) "
                     "GROUP BY codprod, codusur, codfilial, numnota", (ini, fim, [m['codprod'] for m in metas]))
@@ -11380,12 +11406,8 @@ def api_metas_produtos():
                      'vendedores': por_vend})
     pcts = [r['pct_realizado'] for r in rows if r['pct_realizado'] is not None]
     pprj = [r['pct_projecao'] for r in rows if r['pct_projecao'] is not None]
-    meses = []
-    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
-        cur.execute("SELECT DISTINCT to_char(dtsaida, 'YYYYMM')::int FROM faturamento_vendas ORDER BY 1 DESC LIMIT 18")
-        meses = [m for (m,) in cur.fetchall()]
     return jsonify({
-        'ok': True, 'anomes': anomes, 'meses': meses, 'escopo': escopo, 'codusur': vend_f, 'ajustada': bool(ajustes),
+        'ok': True, 'anomes': anomes, 'meses': _meses_meta(ref), 'escopo': escopo, 'codusur': vend_f, 'ajustada': bool(ajustes),
         'vendedor_nome': (vmap.get(str(vend_f)) or {}).get('nome') if vend_f else None,
         'vendedores_com_meta': [{'codusur': v, 'nome': (vmap.get(str(v)) or {}).get('nome') or f'Vendedor {v}'} for v in vendedores],
         'dias': {'mes': dias_mes, 'decorridos': dias_dec, 'restantes': dias_rest},
@@ -11394,6 +11416,213 @@ def api_metas_produtos():
                    'batidas': sum(1 for p in pcts if p >= 1), 'no_caminho': sum(1 for p in pprj if p >= 1)},
         'produtos': rows, 'vendas_ate': ref.isoformat(),
     })
+
+
+# ══════════════════════ Metas por indicador (/metas: Venda · Clientes · Mix) ══════════════════════
+# O painel de Metas da Multpel: meta do mês POR VENDEDOR em venda (R$), clientes positivados e mix (produtos
+# diferentes), com realizado, falta, falta por dia útil e projeção pelo ritmo dos dias úteis (metas.py).
+# Rentabilidade fica de fora: a base da Sollis não tem custo (lucro = venda). Mesma régua das metas por
+# produto: quem recebe meta (_universo_meta) e a venda da dupla indo para quem tirou o pedido no app.
+# Clientes e mix são contagem DISTINTA: o total não é a soma dos vendedores (cliente de dois conta uma vez).
+
+def _mes_req_meta():
+    from datetime import date as _date
+    ref = provider_sql.hoje_analitico()
+    try:
+        anomes = int(request.args.get('anomes') or ref.year * 100 + ref.month)
+        ano, mes = divmod(anomes, 100)
+        ini = _date(ano, mes, 1)
+    except (TypeError, ValueError):
+        return None
+    fim = _date(ano + (mes == 12), mes % 12 + 1, 1) - timedelta(days=1)
+    return anomes, ini, fim, ref
+
+
+def _meses_meta(ref):
+    """Meses do seletor: o próximo (para lançar a meta antes) + os que têm venda (18)."""
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT DISTINCT to_char(dtsaida, 'YYYYMM')::int FROM faturamento_vendas ORDER BY 1 DESC LIMIT 18")
+        meses = [m for (m,) in cur.fetchall()]
+    prox = ref.year * 100 + ref.month + 1 if ref.month < 12 else (ref.year + 1) * 100 + 1
+    atual = ref.year * 100 + ref.month
+    return sorted(set(meses) | {prox, atual}, reverse=True)[:19]
+
+
+def _agregar_indicadores(cur, ini, fim, duplas, por_mes=False):
+    """{(anomes|None, codusur): {'venda', 'cli': set, 'mix': set, 'dia': {data: venda}}} no intervalo."""
+    from collections import defaultdict
+    cur.execute(f"""SELECT dtsaida, codusur, codfilial, numnota, codcli, codprod, {provider_sql.VB}
+                    FROM faturamento_vendas WHERE dtsaida BETWEEN %s AND %s AND codoper = 'S'
+                    GROUP BY 1, 2, 3, 4, 5, 6""", (ini, fim))
+    linhas = cur.fetchall()
+    tomador = _tomador_por_nota() if duplas else {}
+    out = defaultdict(lambda: {'venda': 0.0, 'cli': set(), 'mix': set(), 'dia': defaultdict(float)})
+    for dt, cu, fil, nn, cc, cp, v in linhas:
+        alvo = cu
+        if cu in duplas:   # carteira compartilhada: conta para quem tirou o pedido (nota do pedido faturado)
+            t = tomador.get((str(fil or '').strip(), str(nn)))
+            alvo = t if t in duplas[cu] else cu
+        a = out[(dt.year * 100 + dt.month if por_mes else None, alvo)]
+        a['venda'] += float(v or 0)
+        a['cli'].add(cc)
+        a['mix'].add(cp)
+        a['dia'][dt.isoformat()] += float(v or 0)
+    return out
+
+
+@app.route('/api/metas/indicadores')
+@login_required
+def api_metas_indicadores():
+    m = _mes_req_meta()
+    if not m:
+        return jsonify({'ok': False, 'error': 'Mês inválido'}), 400
+    anomes, ini, fim, ref = m
+    vend_f = request.args.get('codusur')
+    if _eh_vendedor():
+        vend_f = session['codusur']             # vendedor só vê a própria meta
+    try:
+        vend_f = int(vend_f) if vend_f not in (None, '', 'todos') else None
+    except ValueError:
+        return jsonify({'ok': False, 'error': 'Vendedor inválido'}), 400
+    if vend_f is not None and not pode_acessar_vendedor(vend_f):
+        return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
+    c = _db_app()
+    try:
+        fora_meta = equipe_mod.fora_da_meta(c)
+        metas_m = equipe_mod.metas_indicadores(c, anomes)
+    finally:
+        c.close()
+    vmap = _carregar_vendedores_map() or {}
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        dm, dd, dr = _dias_meta(cur, ini, fim, ref)
+        universo, duplas = _universo_meta(cur, fora_meta)
+        agg = _agregar_indicadores(cur, ini, fim, duplas)
+    sups = _session_supervisores() if session.get('role') == 'supervisor' else None
+    if vend_f is not None:
+        escopo = [vend_f]
+    elif sups:
+        escopo = [cu for cu in universo if (vmap.get(str(cu)) or {}).get('codsupervisor') in set(sups)]
+    else:
+        escopo = universo
+    vazio = {'venda': 0.0, 'cli': set(), 'mix': set(), 'dia': {}}
+    linhas = []
+    for cu in escopo:
+        r = agg.get((None, cu), vazio)
+        mt = metas_m.get(cu, {})
+        linhas.append({'codusur': cu, 'nome': (vmap.get(str(cu)) or {}).get('nome') or f'Vendedor {cu}',
+                       'tem_meta': any(mt.get(i) for i in equipe_mod.INDICADORES),
+                       'venda': metas_mod.linha_metrica(mt.get('venda'), r['venda'], dm, dd, dr),
+                       'clientes': metas_mod.linha_metrica(mt.get('clientes'), len(r['cli']), dm, dd, dr),
+                       'mix': metas_mod.linha_metrica(mt.get('mix'), len(r['mix']), dm, dd, dr)})
+    linhas.sort(key=lambda x: -x['venda']['realizado'])
+    sel = [agg.get((None, cu), vazio) for cu in escopo]
+    cli_t = set().union(*[x['cli'] for x in sel]) if sel else set()
+    mix_t = set().union(*[x['mix'] for x in sel]) if sel else set()
+    venda_t = sum(x['venda'] for x in sel)
+    soma_meta = lambda i: sum((metas_m.get(cu) or {}).get(i) or 0 for cu in escopo)   # noqa: E731
+    total = {'venda': metas_mod.linha_metrica(soma_meta('venda'), venda_t, dm, dd, dr),
+             'clientes': metas_mod.linha_metrica(soma_meta('clientes'), len(cli_t), dm, dd, dr),
+             'mix': metas_mod.linha_metrica(soma_meta('mix'), len(mix_t), dm, dd, dr)}
+    dia = {}
+    for x in sel:
+        for d, v in x['dia'].items():
+            dia[d] = dia.get(d, 0.0) + v
+    # venda do mês que ficou fora dos vendedores da meta (dupla sem pedido no app, quem está fora da meta)
+    fora = None
+    if vend_f is None and not sups and not _eh_vendedor():
+        fora = round(sum(a['venda'] for (_, cu), a in agg.items()) - venda_t, 2)
+    return jsonify({
+        'ok': True, 'anomes': anomes, 'meses': _meses_meta(ref), 'codusur': vend_f,
+        'vendedor_nome': (vmap.get(str(vend_f)) or {}).get('nome') if vend_f else None,
+        'vendedores_opcoes': [{'codusur': cu, 'nome': (vmap.get(str(cu)) or {}).get('nome') or f'Vendedor {cu}'} for cu in universo]
+        if not _eh_vendedor() else [],
+        'dias': {'mes': dm, 'decorridos': dd, 'restantes': dr}, 'vendas_ate': ref.isoformat(),
+        'tem_meta': any(l['tem_meta'] for l in linhas), 'total': total, 'vendedores': linhas,
+        'venda_fora_da_meta': fora, 'serie': [{'data': d, 'venda': round(v, 2)} for d, v in sorted(dia.items())],
+    })
+
+
+@app.route('/api/admin/metas/indicadores')
+@admin_required
+def api_admin_metas_indicadores():
+    """Editor: vendedores que recebem meta, a meta de cada indicador no mês e a venda realizada."""
+    m = _mes_req_meta()
+    if not m:
+        return jsonify({'ok': False, 'error': 'Mês inválido'}), 400
+    anomes, ini, fim, ref = m
+    c = _db_app()
+    try:
+        fora_meta = equipe_mod.fora_da_meta(c)
+        metas_m = equipe_mod.metas_indicadores(c, anomes)
+    finally:
+        c.close()
+    vmap = _carregar_vendedores_map() or {}
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        universo, duplas = _universo_meta(cur, fora_meta)
+        agg = _agregar_indicadores(cur, ini, fim, duplas)
+    vend = [{'codusur': cu, 'nome': (vmap.get(str(cu)) or {}).get('nome') or f'Vendedor {cu}',
+             **{i: (metas_m.get(cu) or {}).get(i) for i in equipe_mod.INDICADORES},
+             'venda_real': round(agg[(None, cu)]['venda'], 2) if (None, cu) in agg else 0.0} for cu in universo]
+    vend.sort(key=lambda x: (-x['venda_real'], x['nome']))
+    return jsonify({'ok': True, 'anomes': anomes, 'vendedores': vend})
+
+
+@app.route('/api/admin/metas/indicadores', methods=['PUT'])
+@admin_required
+def api_admin_metas_indicadores_salvar():
+    body = request.get_json() or {}
+    anomes = _anomes_req()
+    itens = body.get('metas')
+    if not anomes or not isinstance(itens, list) or len(itens) > 1000:
+        return jsonify({'ok': False, 'error': 'Metas inválidas'}), 400
+    c = _db_app()
+    try:
+        n = equipe_mod.salvar_metas_indicadores(c, anomes, itens, _usuario_evento())
+    except (KeyError, TypeError, ValueError) as e:
+        return jsonify({'ok': False, 'error': str(e) if isinstance(e, ValueError) else 'Metas inválidas'}), 400
+    finally:
+        c.close()
+    return jsonify({'ok': True, 'alteradas': n})
+
+
+@app.route('/api/admin/metas/indicadores/sugestao')
+@admin_required
+def api_admin_metas_indicadores_sugestao():
+    """Sugestão para todos os vendedores: média dos 3 meses anteriores ou o mesmo mês do ano anterior,
+    × (1 + crescimento). Ponto de partida — o admin ajusta e salva."""
+    from datetime import date as _date
+    m = _mes_req_meta()
+    if not m:
+        return jsonify({'ok': False, 'error': 'Mês inválido'}), 400
+    anomes, ini, fim, ref = m
+    metodo = request.args.get('metodo') if request.args.get('metodo') in ('media_3m', 'ano_anterior') else 'media_3m'
+    try:
+        cresc = float(request.args.get('crescimento') or 0)
+    except ValueError:
+        cresc = 0.0
+    c = _db_app()
+    try:
+        fora_meta = equipe_mod.fora_da_meta(c)
+    finally:
+        c.close()
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        universo, duplas = _universo_meta(cur, fora_meta)
+        agg = _agregar_indicadores(cur, _date(ini.year - 1, ini.month, 1), ini - timedelta(days=1), duplas, por_mes=True)
+    ano, mes = divmod(anomes, 100)
+    # mês sem venda do vendedor conta como ZERO (senão a média de 3 meses usava só os meses com venda)
+    meses = [(ano - 1 + (mes - 1 + k) // 12) * 100 + (mes - 1 + k) % 12 + 1 for k in range(12)]
+    zero = {'venda': 0.0, 'cli': (), 'mix': ()}
+    sug = {}
+    for cu in universo:
+        h = {am: agg.get((am, cu), zero) for am in meses}
+        sug[cu] = {'venda': metas_mod.sugerir({am: a['venda'] for am, a in h.items()}, ano, mes, metodo, cresc),
+                   'clientes': metas_mod.sugerir({am: len(a['cli']) for am, a in h.items()}, ano, mes, metodo, cresc),
+                   'mix': metas_mod.sugerir({am: len(a['mix']) for am, a in h.items()}, ano, mes, metodo, cresc)}
+        for i in ('clientes', 'mix'):
+            if sug[cu][i] is not None:
+                sug[cu][i] = int(round(sug[cu][i]))
+    return jsonify({'ok': True, 'anomes': anomes, 'metodo': metodo, 'crescimento': cresc,
+                    'sugestao': {str(k): v for k, v in sug.items()}})
 
 
 # ══════════════════════════ Equipe e metas (/admin/equipe, só admin) ══════════════════════════
