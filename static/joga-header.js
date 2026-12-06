@@ -613,6 +613,54 @@
   registrarPluginGraficos();
   document.addEventListener('DOMContentLoaded', registrarPluginGraficos);
 
+  // ── Filtros com lista (input + datalist) no tablet/celular ──────────────────────────────────
+  // (06/12/2026, "filtro não está funcionando" na Carteira, no tablet) O navegador só dispara o
+  // "change" ao SAIR do campo: escolher "Fulano (6)" na lista não fazia nada até tocar em outro lugar.
+  // E com o campo preenchido a lista só mostra o que bate com o texto — para trocar de vendedor era
+  // preciso apagar à mão. Aqui, para TODA tela: escolher uma opção da lista aplica na hora; tocar no
+  // campo mostra a lista inteira (o valor atual fica no placeholder e volta se nada for escolhido);
+  // apagar e sair limpa o filtro.
+  (function listasNoToque() {
+    const ehLista = el => el instanceof HTMLInputElement && el.list && !el.readOnly && !el.disabled;
+    const casa = el => [...el.list.options].some(o => o.value === el.value);
+    let ultimo = null;   // {el, valor, t}: o "change" que nós disparamos — o nativo logo depois é repetido
+    document.addEventListener('focusin', e => {
+      const el = e.target;
+      if (!ehLista(el) || !el.value) return;
+      el.dataset.jogaAntes = el.value;
+      el.dataset.jogaPh = el.placeholder || '';
+      el.placeholder = el.value;
+      el.value = '';
+    });
+    document.addEventListener('focusout', e => {
+      const el = e.target;
+      if (!ehLista(el) || el.dataset.jogaAntes === undefined) return;
+      const antes = el.dataset.jogaAntes;
+      if (el.value === '' && !el.dataset.jogaMexeu) el.value = antes;            // só passou pelo campo
+      el.placeholder = el.dataset.jogaPh || '';
+      delete el.dataset.jogaAntes; delete el.dataset.jogaPh; delete el.dataset.jogaMexeu;
+      if (el.value === '' && antes) el.dispatchEvent(new Event('change', {bubbles: true}));   // apagou: limpa o filtro
+    });
+    document.addEventListener('input', e => {
+      const el = e.target;
+      if (!ehLista(el)) return;
+      el.dataset.jogaMexeu = '1';
+      if (!el.value || !casa(el)) return;
+      delete el.dataset.jogaAntes; delete el.dataset.jogaMexeu;
+      el.placeholder = el.dataset.jogaPh !== undefined ? el.dataset.jogaPh : el.placeholder;
+      delete el.dataset.jogaPh;
+      ultimo = {el, valor: el.value, t: Date.now()};
+      el.dispatchEvent(new Event('change', {bubbles: true}));
+      if (matchMedia('(pointer: coarse)').matches) el.blur();                   // fecha o teclado no tablet
+    });
+    document.addEventListener('change', e => {      // o "change" nativo que vem logo depois do nosso: ignora
+      const u = ultimo;
+      if (!e.isTrusted || !u || u.el !== e.target || u.valor !== e.target.value || Date.now() - u.t > 1500) return;
+      ultimo = null;
+      e.stopImmediatePropagation();
+    }, true);
+  })();
+
   function ocultarCusto() {
     document.documentElement.classList.add('sem-custo');
     registrarPluginGraficos();

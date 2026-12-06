@@ -338,7 +338,8 @@ function renderFaixas() {
     `<span><i class="dot" style="background:${FAIXA_COR[b.faixa]}"></i>${FAIXA_LABEL[b.faixa]}d: <b style="color:var(--text)">${NUM.format(b.clientes)}</b></span>`
   ).join('');
 
-  // Tabela: 6 faixas + linha rollup 0-30 destacada
+  // Tabela: 6 faixas + TOTAL + "em dia" como parte do total (06/12/2026: com o 0–30 no topo, quem somava
+  // a coluna achava 18 clientes numa carteira de 14 — o 0–30 é a soma do 0–15 com o 16–30)
   const rows = g.buckets.map(b => `
     <tr class="click${_faixaSel === b.faixa ? ' sel' : ''}" onclick="drillFaixa('${b.faixa}')">
       <td><i class="dot" style="background:${FAIXA_COR[b.faixa]}"></i> ${FAIXA_LABEL[b.faixa]} dias</td>
@@ -348,15 +349,26 @@ function renderFaixas() {
       <td class="num">${PCT(b.pct_valor)}</td>
     </tr>`).join('');
   const r = g.rollup_0_30;
+  const tCli = g.buckets.reduce((s, b) => s + (b.clientes || 0), 0);
+  const tVal = g.buckets.reduce((s, b) => s + (b.valor || 0), 0);
+  const linhaTotal = `
+    <tr style="font-weight:700; border-top:2px solid var(--border);">
+      <td>Total</td>
+      <td class="num">${NUM.format(tCli)}</td>
+      <td class="num">${tCli ? '100,0%' : '—'}</td>
+      <td class="num">${BRL.format(tVal)}</td>
+      <td class="num">${tVal ? '100,0%' : '—'}</td>
+    </tr>`;
   const rollup = `
-    <tr class="click${_faixaSel === '0-30' ? ' sel' : ''}" onclick="drillRollup0_30()" style="background:rgba(52,211,153,.06); font-weight:600;">
-      <td>✓ 0–30 dias (em dia)</td>
+    <tr class="click${_faixaSel === '0-30' ? ' sel' : ''}" onclick="drillRollup0_30()" style="background:rgba(52,211,153,.06); font-weight:600;"
+        title="Já está no total: é a soma das faixas 0–15 e 16–30">
+      <td>✓ dos quais em dia (0–30 dias = 0–15 + 16–30)</td>
       <td class="num">${NUM.format(r.clientes)}</td>
       <td class="num">${PCT(r.pct_clientes)}</td>
       <td class="num">${BRL.format(r.valor)}</td>
       <td class="num">${PCT(r.pct_valor)}</td>
     </tr>`;
-  document.getElementById('faixaBody').innerHTML = rollup + rows;
+  document.getElementById('faixaBody').innerHTML = rows + linhaTotal + rollup;
 }
 
 // Faixa EXATA (dias_min E dias_max). Ex.: 31-45 → dias_min=31&dias_max=45.

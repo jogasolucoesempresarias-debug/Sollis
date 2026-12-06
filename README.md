@@ -59,21 +59,26 @@ Vendedores nem Operação; o grupo Administração só aparece para admin.
 mês anterior, 3/6/12 meses, ano, ano anterior, intervalo). A comparação é com o mesmo período do ano anterior;
 nos gráficos mês a mês, a linha tracejada é o mesmo mês do ano anterior e `*` marca o mês em andamento.
 
+**Filtros com lista** (campo + `datalist`, ex.: vendedor da Carteira): escolher na lista aplica na hora e tocar no
+campo mostra a lista inteira (`static/joga-header.js`, vale para toda tela). Antes, no tablet, nada acontecia até
+sair do campo. **Tablet:** gráfico em grid encolhe junto com a tela (`static/tema.css`) — girar de retrato para
+paisagem não deixa mais a fileira de gráficos para fora da tela.
+
 | Tela | Rota | Para que serve |
 |---|---|---|
-| Dashboard | `/` | Venda, clientes positivados, ticket, mix (produtos por cliente), clientes novos **no período escolhido**; venda mês a mês com o ano anterior, ano contra ano, maiores departamentos, vendedores e clientes |
+| Dashboard | `/` | Venda, clientes positivados, ticket, mix (produtos por cliente), clientes novos **no período escolhido**; venda mês a mês com o ano anterior, crescimento contra o mesmo período do ano anterior (receita, clientes, mix = pares cliente × produto — segue o período), maiores departamentos, vendedores e clientes |
 | Pedidos | `/pedidos` | Pedidos tirados no app (ou pelo botão "Novo pedido"): quanto entrou, faturado, em aberto, aguardando autorização de preço, cancelados, tempo até faturar, semana a semana, por vendedor, produtos mais pedidos e a lista (abre no Faturamento). Período pela data do pedido; vendedor vê só os dele |
-| Carteira | `/carteira` | Carteira por RFM, ficha do cliente, **quem atender hoje** (pelo ciclo de recompra) e plano por cliente (CRM leve) |
+| Carteira | `/carteira` | Carteira por RFM (clientes com compra em 24 meses e, ao lado, quantos compraram em 12 — a base do Gerencial), ficha do cliente, **quem atender hoje** (pelo ciclo de recompra) e plano por cliente (CRM leve). Pedido do app mais novo que a última nota da base aparece na linha ("🧾 faturado no app" / "🛒 pedido no app"): a venda só entra nos números depois da carga da madrugada |
 | Metas | `/metas` | Meta em quantidade por produto: realizado, % atingido, projeção por dias úteis, falta por dia; empresa e por vendedor. A meta de cada vendedor é a da tabela de preços ou a ajustada no mês em **Equipe e metas**; na visão da empresa, a soma das metas de quem recebe meta. Dupla não tem meta: a venda da carteira compartilhada conta para quem tirou o pedido no app (NF do pedido faturado); sem pedido do app, fica na dupla |
 | Faturamento | `/faturamento` | Fila dos pedidos do app: faturar (total/parcial), cancelar, cadastro do cliente novo para o ERP, histórico |
 | Cadastros | `/cadastros` | Cadastro de clientes (ERP + correções), clientes novos do app × ERP, divergências, "a atualizar no Athenas" |
-| Vendedores | `/vendedores` | Ranking e indicadores no período escolhido e clientes positivados mês a mês; cockpit individual em `/vendedor/<cod>` (venda e positivação mês a mês com o ano anterior) |
+| Vendedores | `/vendedores` | Ranking e indicadores no período escolhido e clientes positivados mês a mês **dos vendedores filtrados**; lista de vendedores no filtro — com um só, o gráfico vira a venda dele mês a mês; **PDF** com o que está na tela (`/api/vendedores/pdf`); cockpit individual em `/vendedor/<cod>` (venda e positivação mês a mês com o ano anterior) |
 | Categorias | `/categorias` | Venda por departamento, com os clientes de cada um |
 | Curva ABC | `/abc` | ABC de produtos e clientes |
 | Mix | `/mix` | Clientes que deixaram de comprar uma categoria |
 | Radar | `/radar` | Produto × cliente pelo **ciclo de cada cliente**: Comprando (dentro do ritmo dele), Atrasado (passou de 2× o intervalo de compra) e Parou (3× ou mais). Sem ritmo conhecido, a régua é a janela da tela (≤ janela, ≤ 2× janela). Mesma régua do app e da Carteira (`pedido.situacao_radar`) |
 | Tendências | `/tendencias` | Cohort de clientes por mês de aquisição |
-| Gerencial | `/gerencial` | Cobertura da carteira por vendedor |
+| Gerencial | `/gerencial` | Cobertura da carteira por vendedor; faixas de recência com total e o "em dia" (0–30) como parte do total |
 | Recuperação | `/recuperacao` | Carteira em risco × recuperada |
 | Evolução | `/evolucao` | Evolução mensal da carteira, antes × depois do uso |
 | Equipe e metas | `/admin/equipe` | **Só admin.** Cadastrar vendedor novo, desativar quem saiu (com a carteira indo para quem entrou e o login bloqueado), tirar da meta; lançar a meta do mês por vendedor e produto |
@@ -213,6 +218,9 @@ Regras do vendedor no `de_para.json` (fora do git):
   Com a planilha calculando o vendedor por PROCV na aba (dono da carteira), use `"carteira"`: assim o
   histórico anterior fica na mesma régua e a comparação por vendedor entre anos vale.
 - `unidade_produto`: unidade forçada por produto quando a planilha lança errado, por exemplo `{"nome do produto": "un"}`.
+- `nao_venda`: produtos que não são venda (remessa, retorno, estorno… e bem do ativo vendido pela empresa, como
+  um veículo lançado na planilha). As linhas ficam só em `planilha_origem`, com o motivo — fora de venda,
+  clientes, Radar e metas.
 - **Dupla** ("A/B" na aba): carteira compartilhada. Os dois vendedores veem os clientes no app (marcados
   "compartilhado com…"), cada um tira pedido em nome próprio, e nas análises a dupla é uma linha própria
   (sem contar a venda duas vezes).

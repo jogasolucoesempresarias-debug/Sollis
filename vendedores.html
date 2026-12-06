@@ -99,9 +99,9 @@
       <label>UF</label>
       <select id="filt_uf" onchange="aplicarFiltros()"><option value="">Todas</option></select>
     </div>
-    <div class="ff" style="flex:1;">
-      <label>Busca (nome ou código)</label>
-      <input type="text" id="filt_busca" oninput="debouncedFilter()" placeholder="ex: joao, 573">
+    <div class="ff">
+      <label>Vendedor</label>
+      <select id="filt_vendedor" onchange="aplicarFiltros()"><option value="">Todos</option></select>
     </div>
     <div class="ff">
       <label class="check-inline">
@@ -113,12 +113,18 @@
       <label>&nbsp;</label>
       <button class="btn-sm" onclick="limparFiltros()">Limpar</button>
     </div>
+    <div class="ff">
+      <label>&nbsp;</label>
+      <button class="btn-sm" onclick="exportarPDF()" title="Baixar em PDF o que está na tela (com a venda mês a mês quando um vendedor está escolhido)"
+              style="background:linear-gradient(135deg,var(--orange),var(--red));color:#fff;border:none;font-weight:600;">📄 PDF</button>
+    </div>
   </div>
 
   <div class="charts-grid">
     <div class="chart-card">
       <h3 id="h_top10">Top 10 por venda (últimos 12 meses)</h3>
-      <div class="chart-wrap"><canvas id="chartTop10"></canvas></div>
+      <div class="chart-wrap" id="wrapTop10"><canvas id="chartTop10"></canvas></div>
+      <div class="chart-wrap hidden" id="wrapVendaMes"><canvas id="chartVendaMes"></canvas></div>
     </div>
     <div class="chart-card">
       <h3 id="h_pos_mes" title="Clientes diferentes que compraram em cada mês (do time filtrado), com o mesmo mês do ano anterior tracejado. O mês corrente ainda está em andamento.">Clientes positivados mês a mês</h3>
@@ -181,7 +187,8 @@ Chart.defaults.font.family = "'DM Sans', sans-serif";
 
 let _todos = [];
 let _ordem = { campo: 'rank', dir: 'asc' };
-let _filtros = { tipovend: 'R', supervisor: '', uf: '', busca: '', internos: false };
+let _filtros = { tipovend: 'R', supervisor: '', uf: '', codusur: '', internos: false };
+let _base = [];   // a lista com os outros filtros, antes de escolher o vendedor (alimenta a lista de vendedores)
 let _charts = {};
 
 // fetchJSON vem do /static/fetch-resiliente.js (retry + backoff + timeout)
@@ -218,11 +225,12 @@ async function loadVendedores() {
   });
   if (_filtros.supervisor) params.set('supervisor', _filtros.supervisor);
   if (_filtros.uf) params.set('uf', _filtros.uf);
-  if (_filtros.busca) params.set('busca', _filtros.busca);
   params.set('periodo', Periodo.valor('vendedores'));
 
   const r = await fetchJSON('/api/vendedores?' + params.toString());
-  _todos = r.vendedores || [];
+  _base = r.vendedores || [];
+  popularVendedores();
+  _todos = _filtros.codusur ? _base.filter(v => String(v.codusur) === _filtros.codusur) : _base;
   popularFiltrosDinamicos();
   renderTudo();
 }
@@ -242,6 +250,16 @@ function extrairCodigo(valor) {
   if (m) return m[1];
   if (/^\d+$/.test(valor.trim())) return valor.trim();
   return '';
+}
+
+// Lista de vendedores = os que a tela tem com os outros filtros (tipo, UF, período); o escolhido fica
+// na lista mesmo quando some do filtro, para dar para ver e trocar.
+function popularVendedores() {
+  const sel = document.getElementById('filt_vendedor');
+  const lista = [..._base].sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+  sel.innerHTML = '<option value="">Todos</option>' + lista.map(v => `<option value="${v.codusur}">${v.nome}</option>`).join('');
+  if (_filtros.codusur && !lista.some(v => String(v.codusur) === _filtros.codusur)) _filtros.codusur = '';
+  sel.value = _filtros.codusur;
 }
 
 function popularFiltrosDinamicos() {
@@ -315,6 +333,12 @@ function renderTabela(rows) {
 }
 
 function renderTop10(rows) {
+  // Um vendedor só: o "top 10" seria uma barra — no lugar, a venda dele mês a mês (desenhada em carregarPosMes)
+  const um = rows.length === 1;
+  document.getElementById('wrapTop10').classList.toggle('hidden', um);
+  document.getElementById('wrapVendaMes').classList.toggle('hidden', !um);
+  rotularPeriodoV();
+  if (um) return;
   const top = [...rows].sort((a,b) => (b.venda_liq||0) - (a.venda_liq||0)).slice(0, 10);   // base sem custo: por venda
   drawChart('chartTop10', {
     type: 'bar',
@@ -344,10 +368,39 @@ async function carregarPosMes() {
   if (per.startsWith('range:')) { const [, a, b] = per.split(':'); if ((new Date(b) - new Date(a)) / 864e5 < 80) per = '12m'; }
   const p = new URLSearchParams({periodo: per});
   if (_filtros.supervisor) p.set('supervisor', _filtros.supervisor);
+  // os vendedores que estão na tela (tipo, UF, vendedor escolhido) — antes o gráfico era sempre a empresa toda
+  p.set('codusurs', _todos.map(v => v.codusur).join(',') || '-1');
+  const seq = ++_posSeq;
   try {
     const d = await fetchJSON('/api/serie/positivacao?' + p.toString());
+    if (seq !== _posSeq) return;                 // resposta atrasada de um filtro anterior
     graficoPositivacao('chartPosMes', d.rows);
+    if (_todos.length === 1) graficoVendaMes('chartVendaMes', d.rows);
   } catch (e) { console.warn('positivação mês a mês:', e); }
+}
+let _posSeq = 0;
+
+function graficoVendaMes(id, rows) {
+  const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const lab = rows.map(r => MES[r.AnoMes % 100 - 1] + '/' + String(Math.floor(r.AnoMes / 100)).slice(2) + (r.Parcial ? '*' : ''));
+  drawChart(id, {
+    type: 'bar',
+    data: {
+      labels: lab,
+      datasets: [
+        { type: 'bar', label: 'Venda', data: rows.map(r => r.Venda), backgroundColor: '#38bdf8', order: 2 },
+        { type: 'line', label: 'Mesmo mês do ano anterior', data: rows.map(r => r.VendaAnoAnterior), borderColor: '#a78bfa',
+          borderDash: [6, 4], pointRadius: 2, tension: 0.3, spanGaps: true, order: 1 },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: true, position: 'bottom' },
+        tooltip: { callbacks: { label: c => c.dataset.label + ': ' + (c.parsed.y == null ? '—' : BRL.format(c.parsed.y)),
+                                 footer: it => rows[it[0].dataIndex].Parcial ? 'mês em andamento' : '' } } },
+      scales: { y: { beginAtZero: true, ticks: { callback: v => BRL.format(v) } } }
+    }
+  });
 }
 
 function graficoPositivacao(id, rows) {
@@ -413,26 +466,27 @@ function aplicarFiltros() {
   _filtros.tipovend = document.getElementById('filt_tipovend').value;
   _filtros.supervisor = extrairCodigo(document.getElementById('filt_supervisor').value);
   _filtros.uf = document.getElementById('filt_uf').value;
+  _filtros.codusur = document.getElementById('filt_vendedor').value;
   _filtros.internos = document.getElementById('filt_internos').checked;
   loadVendedores();
 }
 
-let _debounceId;
-function debouncedFilter() {
-  clearTimeout(_debounceId);
-  _debounceId = setTimeout(() => {
-    _filtros.busca = document.getElementById('filt_busca').value;
-    loadVendedores();
-  }, 300);
+function exportarPDF() {
+  const p = new URLSearchParams({ tipovend: _filtros.tipovend, incluir_internos: _filtros.internos ? 'true' : 'false',
+                                  periodo: Periodo.valor('vendedores') });
+  if (_filtros.supervisor) p.set('supervisor', _filtros.supervisor);
+  if (_filtros.uf) p.set('uf', _filtros.uf);
+  if (_filtros.codusur) p.set('codusur', _filtros.codusur);
+  window.location.href = '/api/vendedores/pdf?' + p.toString();
 }
 
 function limparFiltros() {
   document.getElementById('filt_tipovend').value = 'R';
   document.getElementById('filt_supervisor').value = '';
   document.getElementById('filt_uf').value = '';
-  document.getElementById('filt_busca').value = '';
+  document.getElementById('filt_vendedor').value = '';
   document.getElementById('filt_internos').checked = false;
-  _filtros = { tipovend: 'R', supervisor: '', uf: '', busca: '', internos: false };
+  _filtros = { tipovend: 'R', supervisor: '', uf: '', codusur: '', internos: false };
   loadVendedores();
 }
 
@@ -448,7 +502,12 @@ function ordenarPor(campo) {
 
 function rotularPeriodoV() {
   const r = Periodo.rotulo('vendedores');
-  document.getElementById('h_top10').textContent = `Top 10 por venda (${r})`;
+  const um = _todos.length === 1 ? _todos[0] : null;
+  let rs = r;   // a venda mês a mês de um mês só vira os últimos 12 meses (igual ao gráfico de clientes)
+  const per = Periodo.valor('vendedores');
+  if (um && (['mes_atual', 'mes_anterior'].includes(per) || (per.startsWith('range:') && (new Date(per.split(':')[2]) - new Date(per.split(':')[1])) / 864e5 < 80))) rs = 'últimos 12 meses';
+  document.getElementById('h_top10').textContent = um ? `Venda mês a mês — ${um.nome} (${rs})` : `Top 10 por venda (${r})`;
+  document.getElementById('h_pos_mes').textContent = um ? `Clientes positivados mês a mês — ${um.nome}` : 'Clientes positivados mês a mês';
   document.getElementById('th_venda').textContent = `Venda (${r})`;
 }
 

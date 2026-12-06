@@ -267,7 +267,9 @@
     <div class="bloco-titulo">
       Filtros &amp; Visão geral
       <span id="filtros-ativos" style="color:var(--accent);font-size:0.7rem;text-transform:none;letter-spacing:0;"></span>
-      <span style="flex:0;font-weight:400;text-transform:none;letter-spacing:0;font-size:0.74rem;color:var(--text-dim);">Total ativos (24m): <span id="total_clientes" style="color:var(--text);font-weight:600;">—</span></span>
+      <span style="flex:0;font-weight:400;text-transform:none;letter-spacing:0;font-size:0.74rem;color:var(--text-dim);white-space:nowrap;"
+            title="Ativos = compraram nos últimos 24 meses (a base começa em jan/2025). Destes, os que compraram nos últimos 12 meses são a base do Gerencial e da cobertura.">Clientes (compra em 24m): <span id="total_clientes" style="color:var(--text);font-weight:600;">—</span>
+        <span id="total_12m"></span></span>
     </div>
     <div class="bloco-grid">
       <div>
@@ -939,6 +941,8 @@ async function loadClientes() {
   if (r.segmentos) {
     atualizarCardsEDonut(r.segmentos, r.total);
   }
+  document.getElementById('total_12m').innerHTML = r.compraram_12m != null
+    ? ` · compraram em 12m: <b style="color:var(--text)">${NUM.format(r.compraram_12m)}</b>` : '';
   if (r.pracas) { _pracas = r.pracas; renderPraca(); }
   // Chart Receita+Positivação também reage aos filtros (fire-and-forget)
   renderReceitaPositivacao();
@@ -1003,7 +1007,7 @@ function renderTabela(r) {
       <td>${c.cidade || '—'}<span style="color:var(--text-dim);">/${c.uf || '—'}</span></td>
       <td>${c.vendedor || '—'}</td>
       <td><span style="font-size:0.74rem;color:var(--text-dim);">${c.time || '—'}</span></td>
-      <td class="num">${c.recencia_dias != null ? NUM.format(c.recencia_dias) : '—'}</td>
+      <td class="num">${c.recencia_dias != null ? NUM.format(c.recencia_dias) : '—'}${seloPedidoApp(c.pedido_app)}</td>
       <td class="num">${NUM.format(c.frequencia_12m || 0)}</td>
       <td class="num">${BRL.format(c.venda_12m || 0)}</td>
       <td class="num"${c.margem_12m < 0 ? ' style="color:var(--red);"' : ''}>${PCT(c.margem_12m)}</td>
@@ -1018,6 +1022,18 @@ function renderTabela(r) {
   const fim = Math.min(r.offset + r.rows.length, r.total);
   setText('tabela_range', `${r.offset + 1}–${fim}`);
   document.getElementById('filtros-ativos').textContent = filtrosAtivosLabel();
+}
+
+// Pedido do app mais novo que a última nota da base: a venda só entra na análise depois da carga da
+// madrugada (planilha/ERP). Até lá o cliente parecia "sem comprar" mesmo com o pedido faturado.
+function seloPedidoApp(p) {
+  if (!p) return '';
+  const dia = p.data.split('-').reverse().slice(0, 2).join('/');
+  const txt = p.faturado ? `🧾 faturado no app ${dia}` : `🛒 pedido no app ${dia}`;
+  const tip = (p.faturado ? 'Pedido do app já faturado' : 'Pedido do app ainda a faturar') +
+    ` (nº ${p.id}, ${BRL.format(p.total)}). A venda só entra nos números (dias sem comprar, venda 12m, segmento) ` +
+    'quando a nota chega na base de vendas — carga da madrugada.';
+  return `<div title="${tip}" style="font-size:.66rem;color:${p.faturado ? 'var(--green)' : 'var(--accent)'};white-space:nowrap;font-family:'DM Sans',sans-serif;">${txt}</div>`;
 }
 
 function filtrosAtivosLabel() {

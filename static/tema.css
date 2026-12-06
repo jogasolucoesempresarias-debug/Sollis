@@ -165,3 +165,10 @@ html.sem-custo .mini-kpis, html.sem-custo .pp-cards {
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) !important;
 }
 html.sem-fornecedor .so-fornecedor { display: none !important; }
+
+/* Gráfico dentro de grid/flex: o canvas do Chart.js guarda a largura do layout anterior e, como item de
+   grid só encolhe até o próprio conteúdo, a fileira passava a estourar a tela — no tablet, girar de retrato
+   para paisagem deixava os gráficos ~400 px para fora e um buraco à direita do resto da página (06/12).
+   min-width 0 deixa a célula encolher; max-width 100% faz o canvas acompanhar. */
+canvas { max-width: 100%; }
+.chart-card, .chart-wrap, .chart-box, .graficos-grid > *, .charts-grid > *, .grid-2 > *, .grid2 > * { min-width: 0; }

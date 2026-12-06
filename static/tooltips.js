@@ -18,7 +18,7 @@
   var TIPS = {
     index: {
       'Série temporal — 12 meses': 'Venda mês a mês nos últimos 12 meses.',
-      'YoY — Métricas-chave (12m)': 'Últimos 12 meses vs. os 12 meses anteriores (venda, clientes, mix). Move devagar de propósito: é tendência de longo prazo. O % embaixo dos cards é outra conta — lá o mês atual é comparado com o mesmo período do ano passado.',
+      'Crescimento vs ano anterior': 'O período escolhido no filtro contra o MESMO período do ano anterior (no mês atual, até o mesmo dia). Receita = venda líquida; Positivação cliente = clientes que compraram; Positivação mix = produtos comprados por cliente somados (cada produto que cada cliente comprou conta uma vez). É a mesma conta do % embaixo dos cards.',
       'Top 10 departamentos por lucro (12m)': 'Departamentos que mais venderam nos últimos 12 meses, com a fatia de cada um. Clique para ver os clientes.',
       'Top 10 vendedores por lucro (12m)': 'Vendedores que mais venderam nos últimos 12 meses.',
       'Top 10 vendedores por venda (12m)': 'Vendedores que mais venderam nos últimos 12 meses.',

@@ -209,7 +209,7 @@
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <button class="btn-export" onclick="exportarBoard('csv')" style="padding:5px 11px;font-size:0.74rem;">⬇ CSV</button>
           <button class="btn-export" onclick="exportarBoard('pdf')" style="padding:5px 11px;font-size:0.74rem;">⬇ PDF</button>
-          <span style="color:var(--text-dim);font-size:0.72rem;">Não achou? Use a busca acima (cobre todos os ~3,7 mil produtos)</span>
+          <span style="color:var(--text-dim);font-size:0.72rem;">Não achou? Use a busca acima (cobre todos os produtos, não só os da lista)</span>
         </div>
       </div>
       <div class="table-scroll">
@@ -469,7 +469,6 @@ async function loadBoard() {
 
 function renderBoardKpis(t) {
   const set = (id, txt) => { document.getElementById(id).textContent = txt; };
-  const janela = `${dias()} vs ${dias()} dias`;
   if (!t) {
     ['bk_queda', 'bk_alta', 'bk_saldo', 'bk_conc'].forEach(id => set(id, '—'));
     ['bk_queda_sub', 'bk_alta_sub', 'bk_saldo_sub'].forEach(id => set(id, ' '));
@@ -477,9 +476,9 @@ function renderBoardKpis(t) {
   }
   const pct = v => (v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%';
   set('bk_queda', BRL.format(-(t.queda_total || 0)));
-  set('bk_queda_sub', `em ${NUM.format(t.n_queda || 0)} produtos · ${janela}`);
+  set('bk_queda_sub', `${NUM.format(t.n_queda || 0)} produtos venderam MENOS nos últimos ${dias()} dias do que nos ${dias()} anteriores`);
   set('bk_alta', '+' + BRL.format(t.ganho_total || 0));
-  set('bk_alta_sub', `em ${NUM.format(t.n_alta || 0)} produtos`);
+  set('bk_alta_sub', `${NUM.format(t.n_alta || 0)} produtos venderam MAIS nos últimos ${dias()} dias do que nos ${dias()} anteriores`);
   const el = document.getElementById('bk_saldo');
   el.textContent = (t.saldo > 0 ? '+' : '') + BRL.format(t.saldo || 0);
   el.style.color = t.saldo < 0 ? 'var(--red)' : (t.saldo > 0 ? 'var(--green)' : '');

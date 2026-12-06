@@ -177,6 +177,8 @@
   .backdrop.show { opacity: 1; pointer-events: auto; }
 
   .hidden { display: none !important; }
+  /* um time só: o filtro de supervisor some e sobrava a faixa "Sem filtro — visão geral" vazia */
+  html.um-supervisor #filtroBar { display: none !important; }
 </style>
 </head>
 <body data-page="index">
@@ -208,7 +210,7 @@
     <div id="chipsSup" class="chips"><span class="chips-empty">Sem filtro — visão geral (empresa toda)</span></div>
   </div>
 
-  <!-- Período (vale para os cards e as listas; o gráfico de 12 meses e o YoY seguem fixos) -->
+  <!-- Período (vale para os cards, o gráfico de crescimento e as listas; o gráfico de 12 meses é tendência fixa) -->
   <div class="filter-bar" id="periodoBar" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
     <div id="selPeriodo"></div>
     <span id="periodoInfo" style="font-size:.78rem;color:var(--text-dim)"></span>
@@ -265,7 +267,8 @@
       <div class="chart-wrap"><canvas id="chartSerie"></canvas></div>
     </div>
     <div class="chart-card">
-      <h3>YoY — Métricas-chave (12m)</h3>
+      <h3 data-tip-key="Crescimento vs ano anterior">Crescimento vs ano anterior (<span class="rot-per">12m</span>)</h3>
+      <div id="yoyInfo" style="font-size:.72rem;color:var(--text-dim);margin:-6px 0 6px;"></div>
       <div class="chart-wrap"><canvas id="chartYoy"></canvas></div>
     </div>
   </div>
@@ -398,7 +401,7 @@ function _comFiltro(url) {
   if (!p) return url;
   return url + (url.includes('?') ? '&' : '?') + p;
 }
-// período escolhido (cards e listas). O gráfico de 12 meses e o YoY não usam: são tendência.
+// período escolhido (cards, gráfico de crescimento e listas). O gráfico de 12 meses não usa: é tendência.
 function _comPeriodo(url) {
   return _comFiltro(url + (url.includes('?') ? '&' : '?') + 'periodo=' + encodeURIComponent(Periodo.valor('dashboard')));
 }
@@ -525,8 +528,10 @@ async function loadSerie() {
 }
 
 async function loadYoy() {
-  const d = await fetchJSON(_comFiltro('/api/dashboard/yoy'));
+  // Segue o período (06/12/2026: "quando altera o filtro, não altera o percentual de crescimento").
+  const d = await fetchJSON(_comPeriodo('/api/dashboard/yoy'));
   const y = d.yoy || {};
+  document.getElementById('yoyInfo').textContent = d.info ? d.info.periodo.replace(' vs ', '  ×  ') : '';
   drawChart('chartYoy', {
     type: 'bar',
     data: {
