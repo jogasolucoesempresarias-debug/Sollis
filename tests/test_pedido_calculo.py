@@ -79,3 +79,21 @@ def test_ritmo_produto_esporadico_com_menos_de_3_reposicoes():
     (42, 14, 'parou'), (5, None, 'esporadico')])
 def test_situacao_do_produto(dias, ritmo, esperado):
     assert pedido.situacao_produto(dias, ritmo) == esperado
+
+
+# ── Radar: mesma régua do app (dias ÷ ritmo do cliente) ──
+def test_situacao_radar_pelo_ciclo_do_cliente():
+    hoje = date(2026, 11, 13)
+    cada_30 = [hoje - timedelta(days=d) for d in (300, 270, 240, 210, 180, 150, 120, 90)]   # ritmo 30, última há 90
+    assert pedido.situacao_radar(cada_30, hoje, 60) == ('parou', 90, 30)                    # 3× o ciclo
+    assert pedido.situacao_radar(cada_30[:-1] + [hoje - timedelta(days=70)], hoje, 60)[0] == 'atrasado'
+    assert pedido.situacao_radar(cada_30[:-1] + [hoje - timedelta(days=50)], hoje, 60)[0] == 'ativo'
+    # cliente de ciclo longo (a cada 90 d), 150 dias sem comprar: ainda "atrasado", não "perdido"
+    cada_90 = [hoje - timedelta(days=d) for d in (510, 420, 330, 240, 150)]
+    assert pedido.situacao_radar(cada_90, hoje, 60)[0] == 'ativo'      # 150 / 90 < 2
+    # sem ritmo (1 compra): a janela faz o papel do ciclo
+    assert pedido.situacao_radar([hoje - timedelta(days=40)], hoje, 60)[0] == 'ativo'
+    assert pedido.situacao_radar([hoje - timedelta(days=100)], hoje, 60)[0] == 'atrasado'
+    assert pedido.situacao_radar([hoje - timedelta(days=130)], hoje, 60)[0] == 'parou'
+    # compra "no futuro" (pedido do app depois da última venda carregada) não dá dias negativos
+    assert pedido.situacao_radar([hoje + timedelta(days=5)], hoje, 60) == ('ativo', 0, None)

@@ -58,9 +58,8 @@
 
   .badge { padding: 2px 8px; border-radius: 4px; font-size: 0.68rem; font-weight: 600; display: inline-block; background: var(--surface2); }
   .st-ativo     { background: rgba(var(--green-rgb), 0.15); color: var(--green); }
-  .st-esfriando { background: rgba(var(--yellow-rgb), 0.15); color: var(--yellow); }
-  .st-parou     { background: rgba(var(--orange-rgb), 0.15); color: var(--orange); }
-  .st-perdido   { background: rgba(var(--red-rgb), 0.18); color: var(--red); }
+  .st-atrasado  { background: rgba(var(--yellow-rgb), 0.15); color: var(--yellow); }
+  .st-parou     { background: rgba(var(--red-rgb), 0.18); color: var(--red); }
   .tag-troca    { background: rgba(var(--accent2-rgb), 0.16); color: var(--accent2); }
   .tag-aband    { background: rgba(var(--red-rgb), 0.14); color: var(--red); }
 
@@ -241,7 +240,7 @@
 
     <div class="kpi-grid">
       <div class="kpi-card"><div class="label">Clientes do produto</div><div class="value" id="k_clientes">—</div><div class="sub" id="k_clientes_sub">&nbsp;</div></div>
-      <div class="kpi-card"><div class="label">Pararam de comprar</div><div class="value" id="k_parados" style="color:var(--orange);">—</div><div class="sub">parou ou perdido</div></div>
+      <div class="kpi-card"><div class="label">Pararam de comprar</div><div class="value" id="k_parados" style="color:var(--orange);">—</div><div class="sub" id="k_parados_sub">atrasados ou pararam, pelo ciclo de cada cliente</div></div>
       <div class="kpi-card"><div class="label">Trocaram (mesmo depto)</div><div class="value" id="k_trocaram" style="color:var(--accent2);">—</div><div class="sub">compraram outro item do depto</div></div>
       <div class="kpi-card"><div class="label">Receita em risco (12m)</div><div class="value" id="k_risco" style="color:var(--red);">—</div><div class="sub">venda 12m de quem parou</div></div>
     </div>
@@ -254,10 +253,9 @@
       <div class="ff">
         <label>Mostrar</label>
         <div class="chips" id="statusChips">
-          <span class="chip active" data-st="parou" onclick="toggleStatus(this)">Parou</span>
-          <span class="chip active" data-st="perdido" onclick="toggleStatus(this)">Perdido</span>
-          <span class="chip" data-st="esfriando" onclick="toggleStatus(this)">Esfriando</span>
-          <span class="chip" data-st="ativo" onclick="toggleStatus(this)">Comprando</span>
+          <span class="chip active" data-st="atrasado" onclick="toggleStatus(this)" title="Passou do próprio ciclo de compra (de 2 a 3 vezes o intervalo de sempre): ainda dá para recuperar — ligue">Atrasado</span>
+          <span class="chip active" data-st="parou" onclick="toggleStatus(this)" title="Mais de 3 vezes o intervalo de compra de sempre sem comprar (sem ritmo: mais de 2 janelas)">Parou</span>
+          <span class="chip" data-st="ativo" onclick="toggleStatus(this)" title="Comprando dentro do próprio ciclo (até 2 vezes o intervalo de sempre; sem ritmo: dentro da janela)">Comprando</span>
         </div>
       </div>
     </div>
@@ -268,7 +266,7 @@
         <table>
           <thead><tr>
             <th>Cliente</th><th>Cidade/UF</th>
-            <th class="num th-sort" onclick="sortDet('dias_parado')">Dias parado<span class="seta" data-c="dias_parado"></span></th>
+            <th class="num th-sort" onclick="sortDet('dias_parado')" title="Dias desde a última compra deste produto. Entre parênteses, o ciclo de compra do cliente (a cada quantos dias costuma repor)">Dias parado<span class="seta" data-c="dias_parado"></span></th>
             <th class="num th-sort" onclick="sortDet('venda_ant')">Comprava→Agora<span class="seta" data-c="venda_ant"></span></th>
             <th class="num th-sort" onclick="sortDet('venda_12m')">Venda 12m<span class="seta" data-c="venda_12m"></span></th>
             <th>Situação</th><th>Vendedor</th><th>Telefone</th>
@@ -297,7 +295,7 @@
     </div>
 
     <div class="kpi-grid" style="grid-template-columns:repeat(2,1fr);">
-      <div class="kpi-card"><div class="label">Produtos que parou de comprar</div><div class="value" id="kc_parados" style="color:var(--orange);">—</div><div class="sub">parou ou perdido (≥ janela)</div></div>
+      <div class="kpi-card"><div class="label">Produtos que parou de comprar</div><div class="value" id="kc_parados" style="color:var(--orange);">—</div><div class="sub">atrasado ou parou, pelo ciclo do cliente</div></div>
       <div class="kpi-card"><div class="label">Receita em risco (12m)</div><div class="value" id="kc_risco" style="color:var(--red);">—</div><div class="sub">venda 12m dos produtos parados</div></div>
     </div>
 
@@ -341,13 +339,13 @@ const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL',
 const NUM = new Intl.NumberFormat('pt-BR');
 const PCT = (v) => (v == null ? '—' : (v * 100).toFixed(0) + '%');
 const MESES = ['','Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
-const ST_LABEL = { ativo: 'Comprando', esfriando: 'Esfriando', parou: 'Parou', perdido: 'Perdido' };
+const ST_LABEL = { ativo: 'Comprando', atrasado: 'Atrasado', parou: 'Parou' };
 
 let _role = null;
 let _board = [];           // linhas do board
 let _detalhe = null;       // payload do detalhe atual
 let _detSort = { col: 'venda_12m', dir: 'desc' };
-let _statusFiltro = new Set(['parou', 'perdido']);
+let _statusFiltro = new Set(['atrasado', 'parou']);
 
 function dias() { return document.getElementById('filt_dias').value; }
 
@@ -503,8 +501,8 @@ const BOARD_LISTAS = {
   queda: {
     vazio: 'Nenhum produto perdendo receita nessa janela / escopo.',
     info: n => `${n} produtos perdendo receita`,
-    metricas: [['queda_receita', 'Receita em risco (R$)'], ['clientes_perdidos', 'Clientes perdidos'], ['pct_queda', '% de queda']],
-    cols: ['Receita em risco', '% queda', 'Clientes perdidos'],
+    metricas: [['queda_receita', 'Receita em risco (R$)'], ['clientes_perdidos', 'Clientes que pararam'], ['pct_queda', '% de queda']],
+    cols: ['Receita em risco', '% queda', 'Clientes que pararam'],
     celulas: r => `
       <td class="num" style="color:var(--red);font-weight:600;">${BRL.format(r.queda_receita || 0)}</td>
       <td class="num">${r.pct_queda == null ? '—' : PCT(r.pct_queda)}</td>
@@ -619,7 +617,8 @@ async function abrirProduto(codprod) {
     document.getElementById('p_desc').textContent = p.descricao;
     document.getElementById('p_meta').textContent = `#${p.codprod} · ${p.depto_nome || '—'} · ${p.fornec_nome || ''} · janela ${d.dias}d`;
     document.getElementById('k_clientes').textContent = NUM.format(k.clientes);
-    document.getElementById('k_clientes_sub').textContent = `${NUM.format(k.esfriou_ou_parou)} esfriaram ou pararam`;
+    document.getElementById('k_clientes_sub').textContent = `${NUM.format(k.clientes - k.parados)} comprando dentro do ciclo`;
+    document.getElementById('k_parados_sub').textContent = `${NUM.format(k.atrasados || 0)} atrasados · ${NUM.format(k.pararam || 0)} pararam`;
     document.getElementById('k_parados').textContent = NUM.format(k.parados);
     document.getElementById('k_trocaram').textContent = NUM.format(k.trocaram);
     document.getElementById('k_risco').textContent = BRL.format(k.receita_em_risco || 0);
@@ -650,7 +649,7 @@ function comprava(r) {
 }
 
 function situacaoTag(r) {
-  if (r.status === 'parou' || r.status === 'perdido')
+  if (r.status === 'atrasado' || r.status === 'parou')
     return r.trocou ? '<span class="badge tag-troca">🔁 Trocou</span>' : '<span class="badge tag-aband">🚫 Abandonou</span>';
   return '';
 }
@@ -669,7 +668,7 @@ function renderDetalhe() {
     <tr class="clickable" onclick="abrirDrill(${r.codcli})">
       <td><strong>${r.cliente}</strong> <span style="font-size:0.7rem;color:var(--text-dim)">#${r.codcli}</span></td>
       <td>${r.cidade || '—'}/${r.uf || '—'}</td>
-      <td class="num">${r.dias_parado == null ? '—' : r.dias_parado}</td>
+      <td class="num">${r.dias_parado == null ? '—' : r.dias_parado}${r.ritmo_dias ? '<div style="font-size:0.68rem;color:var(--text-dim)">ciclo ~' + r.ritmo_dias + 'd</div>' : ''}</td>
       <td class="num">${comprava(r)}</td>
       <td class="num">${BRL.format(r.venda_12m || 0)}</td>
       <td><span class="badge st-${r.status}">${ST_LABEL[r.status] || r.status}</span> ${situacaoTag(r)}</td>

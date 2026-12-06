@@ -8,6 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
 <script src="/static/fetch-resiliente.js"></script>
+<script src="/static/periodo.js"></script>
 <link rel="stylesheet" href="/static/tooltips.css">
 <script defer src="/static/tooltips.js"></script>
 <link rel="stylesheet" href="/static/drill-cliente.css">
@@ -167,15 +168,23 @@
     <div id="alertas_lista"></div>
   </div>
 
-  <!-- Charts -->
+  <!-- Charts: venda e positivação no período escolhido, com o mesmo mês do ano anterior tracejado -->
+  <div style="display:flex;align-items:center;gap:12px;margin:0 0 10px;flex-wrap:wrap">
+    <div id="selPeriodoC"></div>
+    <span style="font-size:.76rem;color:var(--text-dim)">Linha tracejada = o mesmo mês do ano anterior · * mês em andamento</span>
+  </div>
   <div class="charts-grid">
     <div class="chart-card">
-      <h3>Série 12m (Venda)</h3>
+      <h3 id="h_serie">Venda mês a mês</h3>
       <div class="chart-wrap"><canvas id="chartSerie"></canvas></div>
     </div>
     <div class="chart-card">
       <h3>Sua carteira (RFM)</h3>
       <div class="chart-wrap"><canvas id="chartRfm"></canvas></div>
+    </div>
+    <div class="chart-card">
+      <h3 id="h_pos" title="Clientes diferentes que compraram dele em cada mês">Clientes positivados mês a mês</h3>
+      <div class="chart-wrap"><canvas id="chartPos"></canvas></div>
     </div>
   </div>
 
@@ -369,23 +378,44 @@ async function loadAlertas() {
   } catch (e) { console.warn('alertas:', e); }
 }
 
+// Venda e positivação mês a mês no período escolhido, com o mesmo mês do ano anterior (tracejado).
 async function loadSerie() {
+  let per = Periodo.valor('cockpit');
   try {
-    const d = await fetchJSON('/api/vendedor/' + CODUSUR + '/serie?periodo=12m');
-    const rows = (d.rows || []).slice().sort((a,b) => (a.AnoMes||0) - (b.AnoMes||0));
-    const labels = rows.map(r => { const am = String(r.AnoMes || ''); return MESES[parseInt(am.slice(4,6),10)] + '/' + am.slice(2,4); });
+    const d = await fetchJSON('/api/serie/positivacao?codusur=' + CODUSUR + '&periodo=' + encodeURIComponent(per));
+    const rows = d.rows || [];
+    const labels = rows.map(r => { const am = String(r.AnoMes || ''); return MESES[parseInt(am.slice(4,6),10)] + '/' + am.slice(2,4) + (r.Parcial ? '*' : ''); });
+    const r = Periodo.rotulo('cockpit');
+    document.getElementById('h_serie').textContent = `Venda mês a mês (${r})`;
+    document.getElementById('h_pos').textContent = `Clientes positivados mês a mês (${r})`;
     drawChart('chartSerie', {
       type: 'line',
       data: {
         labels,
         datasets: [
-          { label: 'Venda', data: rows.map(r => r.VendaLiquida), borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.1)', tension: 0.3 },
-          { label: 'Lucro', data: rows.map(r => r.LucroTotal),   borderColor: '#34d399', backgroundColor: 'rgba(52,211,153,0.1)', tension: 0.3 },
+          { label: 'Venda', data: rows.map(x => x.Venda), borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.1)', tension: 0.3, fill: true },
+          { label: 'Mesmo mês do ano anterior', data: rows.map(x => x.VendaAnoAnterior), borderColor: '#a78bfa', borderDash: [6, 4],
+            pointRadius: 2, tension: 0.3, spanGaps: true },
         ]
       },
       options: { responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + BRL.format(c.parsed.y) } } },
-        scales: { y: { ticks: { callback: v => BRL.format(v) } } }
+        plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + (c.parsed.y == null ? '—' : BRL.format(c.parsed.y)) } } },
+        scales: { y: { beginAtZero: true, ticks: { callback: v => BRL.format(v) } } }
+      }
+    });
+    drawChart('chartPos', {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [
+          { type: 'bar', label: 'Clientes positivados', data: rows.map(x => x.Clientes), backgroundColor: '#38bdf8', order: 2 },
+          { type: 'line', label: 'Mesmo mês do ano anterior', data: rows.map(x => x.ClientesAnoAnterior), borderColor: '#a78bfa',
+            borderDash: [6, 4], pointRadius: 2, tension: 0.3, spanGaps: true, order: 1 },
+        ]
+      },
+      options: { responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { position: 'bottom' } },
+        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
       }
     });
   } catch (e) { console.warn('serie:', e); }
@@ -469,6 +499,11 @@ function exportarCSV() {
   // Reutiliza endpoint da carteira (já tem RBAC)
   window.location.href = '/api/carteira/csv?' + params.toString();
 }
+
+Periodo.montar(document.getElementById('selPeriodoC'), {
+  chave: 'cockpit', padrao: '12m', opcoes: ['6m', 'ytd', '12m', 'ano_anterior', '24m', 'custom'],
+  aoMudar: () => loadSerie(),
+});
 
 async function carregarTudo() {
   if (isNaN(CODUSUR)) {

@@ -50,7 +50,7 @@ PARAMETROS = {
 }
 
 CAMPOS_PRECO = {'descricao': 'Produto', 'grupo': 'Grupo', 'varejo': 'Varejo', 'atacado': 'Atacado', 'ipi_pct': 'IPI %',
-                'col_extra': 'Coluna extra da tabela', 'meta': 'Meta', 'ativo': 'Ativo'}
+                'col_extra': 'Limite de comissão', 'meta': 'Meta', 'ativo': 'Ativo'}
 CAMPOS_COND = {'nome': 'Nome', 'descricao': 'Descrição', 'desconto_pct': 'Desconto %', 'ordem': 'Ordem', 'ativo': 'Ativa'}
 
 CONDICOES_PADRAO = [('30', None, 0, 10), ('30/60', None, 0, 20), ('30/60/90', None, 0, 30), ('À vista', 'Desconto para pagamento à vista', 5, 40)]

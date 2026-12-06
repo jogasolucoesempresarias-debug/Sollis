@@ -90,25 +90,36 @@ CDEV = f"coalesce(sum(vlcustofin) FILTER (WHERE {_DEV_EXCL}), 0)"
 
 # ───────────────────────── "hoje" ancorado no dado (não em date.today()) ─────────────────────────
 _HOJE_CACHE = None
+_HOJE_EM = 0.0
+_HOJE_TTL = 600   # s
+
+
+def esquecer_hoje():
+    """Chamado quando a base muda (nova geração de cache depois da carga)."""
+    global _HOJE_CACHE
+    _HOJE_CACHE = None
 
 
 def hoje_analitico():
-    """'Hoje' do modo BD = max(dtsaida) do joga_demo (override por env ANALYTICS_HOJE=YYYY-MM-DD).
-    Ancorar o "hoje" no dado (em vez de date.today()) mantém a demo viva com o passar do tempo sem
-    regenerar o fato: janelas relativas (12m, recente/anterior, mês corrente) seguem o último dia com
-    venda. Só o modo postgres usa isto; o caminho DAX/Power BI usa TODAY() (correto no cliente real)."""
-    global _HOJE_CACHE
-    if _HOJE_CACHE is not None:
+    """'Hoje' do modo BD = max(dtsaida) da base (override por env ANALYTICS_HOJE=YYYY-MM-DD).
+    Ancorar o "hoje" no dado (em vez de date.today()) mantém as janelas relativas (12m, mês corrente)
+    no último dia com venda.
+    ⚠️ Era guardado PARA SEMPRE no processo: a carga noturna trazia vendas novas e o "hoje" ficava no dia
+    em que o app subiu — "dias parado" e recência saíam NEGATIVOS (Sollis, 03/12/2026: hoje preso em 13/11
+    com vendas até 02/12). Agora vale por 10 min e é esquecido quando a geração do cache muda."""
+    global _HOJE_CACHE, _HOJE_EM
+    import time as _t
+    if _HOJE_CACHE is not None and _t.time() - _HOJE_EM < _HOJE_TTL:
         return _HOJE_CACHE
     env = os.getenv("ANALYTICS_HOJE")
     if env:
-        _HOJE_CACHE = date.fromisoformat(env)
+        _HOJE_CACHE, _HOJE_EM = date.fromisoformat(env), _t.time()
         return _HOJE_CACHE
     with _conectar() as c:   # "hoje" é o da base inteira, nunca o de uma empresa só
         cur = c.cursor()
         cur.execute("SELECT max(dtsaida) FROM public.faturamento_vendas")
         r = cur.fetchone()[0]
-    _HOJE_CACHE = r or date.today()
+    _HOJE_CACHE, _HOJE_EM = (r or date.today()), _t.time()
     return _HOJE_CACHE
 
 
@@ -243,11 +254,32 @@ def _yoy_mes_info(atual, anterior):
 
 
 # ───────────────────────── tela: Dashboard KPIs ─────────────────────────
-def dashboard_kpis(rbac):
-    """Mesma estrutura de /api/dashboard/kpis, lida do Postgres analítico."""
+def menos_um_ano(d):
+    """Mesmo dia no ano anterior (29/02 → 28/02)."""
+    try:
+        return d.replace(year=d.year - 1)
+    except ValueError:
+        return d.replace(year=d.year - 1, day=28)
+
+
+def _info_periodo(atual, anterior):
+    """Rótulo/tooltip da comparação com o mesmo período do ano anterior (períodos que não são o mês corrente)."""
+    (ia, fa), (ip, fp) = atual, anterior
+
+    def _du(ini, fim):
+        return sum(1 for n in range((fim - ini).days + 1) if (ini + timedelta(n)).weekday() < 5)
+
+    f = lambda d: f"{d.day:02d}/{d.month:02d}/{d.year % 100:02d}"  # noqa: E731
+    return {"rotulo": f"vs mesmo período de {ip.year}" if ip.year == fp.year else "vs mesmo período do ano anterior",
+            "periodo": f"{f(ia)} a {f(fa)} vs {f(ip)} a {f(fp)}",
+            "dias_uteis": _du(ia, fa), "dias_uteis_anterior": _du(ip, fp)}
+
+
+def dashboard_kpis(rbac, periodo="mes_atual"):
+    """Mesma estrutura de /api/dashboard/kpis, lida do Postgres analítico. `periodo` = token de periodo_sql."""
     with analytics_conn() as c:
         cur = c.cursor()
-        d0, d1 = periodo_sql("mes_atual")
+        d0, d1 = periodo_sql(periodo)
         wv = escopo_where(rbac, "faturamento_vendas")
         r = resultado(cur, d0, d1, rbac)
 
@@ -255,9 +287,12 @@ def dashboard_kpis(rbac):
                         f"FROM faturamento_vendas WHERE dtsaida BETWEEN %s AND %s{wv}", (d0, d1))
         ticket = r["liquida"] / n_ped if n_ped else 0
 
-        total_mix = _scalar(cur, "SELECT coalesce(sum(pd),0) FROM (SELECT count(DISTINCT codprod) pd "
+        # Mix médio = produtos distintos por cliente positivado no período. Era a SOMA, dia a dia, dos
+        # produtos distintos vendidos — um número que crescia com o tamanho do período e não era média
+        # de nada ("mix médio 46" num mês de 48 clientes).
+        total_mix = _scalar(cur, "SELECT coalesce(round(avg(pd)::numeric, 1), 0) FROM (SELECT count(DISTINCT codprod) pd "
                             f"FROM faturamento_vendas WHERE dtsaida BETWEEN %s AND %s AND codoper='S'{wv} "
-                            "GROUP BY dtsaida) t", (d0, d1))
+                            "GROUP BY codcli) t", (d0, d1))
         cli = _scalar(cur, "SELECT count(DISTINCT codcli) FILTER (WHERE codoper='S') "
                       f"FROM faturamento_vendas WHERE dtsaida BETWEEN %s AND %s{wv}", (d0, d1))
         # Clientes NOVOS = compraram no mês (no escopo) e nunca antes (empresa inteira). Antes
@@ -277,12 +312,14 @@ def dashboard_kpis(rbac):
         # intervalo do ano anterior; se o corte não está no mês corrente, yoy_mes = None.
         yoy = _yoy4(cur, periodo_sql("12m"), periodo_sql("12m_anterior"), rbac)
         hoje = hoje_analitico()
-        if (d0.year, d0.month) == (hoje.year, hoje.month):
+        if periodo == "mes_atual" and (d0.year, d0.month) == (hoje.year, hoje.month):
             at, an = _janelas_yoy_mes(d0, d1)
             yoy_mes = _yoy4(cur, at, an, rbac)
             yoy_mes_info = _yoy_mes_info(at, an)
-        else:
-            yoy_mes, yoy_mes_info = None, None
+        else:   # qualquer outro período: contra o mesmo período do ano anterior
+            at, an = (d0, d1), (menos_um_ano(d0), menos_um_ano(d1))
+            yoy_mes = _yoy4(cur, at, an, rbac)
+            yoy_mes_info = _info_periodo(at, an)
 
     return {
         "ok": True,
@@ -293,6 +330,7 @@ def dashboard_kpis(rbac):
         "yoy": yoy,
         "yoy_mes": yoy_mes,
         "yoy_mes_info": yoy_mes_info,
+        "periodo": {"de": d0.isoformat(), "ate": d1.isoformat()},
     }
 
 
@@ -606,11 +644,11 @@ def vendedores_map(tecnicos=()):
 
 
 # ───────────────────────── Ranking de vendedores ─────────────────────────
-def ranking_vendedores_dados(rbac):
+def ranking_vendedores_dados(rbac, periodo="12m"):
     """(atual, anterior_idx, metricas_idx) por CODUSUR, como o caminho DAX. A positivação NÃO sai
-    daqui: é calculada no server pelo `positivacao.py`, sobre a carteira de cadastro."""
-    hoje = hoje_analitico()
-    d12, d24 = hoje - timedelta(days=365), hoje - timedelta(days=730)
+    daqui: é calculada no server pelo `positivacao.py`, sobre a carteira de cadastro.
+    `periodo`: o período da venda; a comparação (YoY) é o mesmo período do ano anterior."""
+    d12, hoje = periodo_sql(periodo)
     w = escopo_where(rbac, "faturamento_vendas")
     with analytics_conn() as c:
         cur = c.cursor()
@@ -625,7 +663,7 @@ def ranking_vendedores_dados(rbac):
                  for cu, vl, lu, cl, tk in cur.fetchall() if cu is not None]
         metricas_idx = {r["CODUSUR"]: r for r in atual}
         cur.execute(f"SELECT codusur, {VB} FROM faturamento_vendas "
-                    f"WHERE dtsaida BETWEEN %s AND %s{w} GROUP BY codusur", (d24, d12))
+                    f"WHERE dtsaida BETWEEN %s AND %s{w} GROUP BY codusur", (menos_um_ano(d12), menos_um_ano(hoje)))
         anterior_idx = {cu: {"VendaLiqAnt": float(v)} for cu, v in cur.fetchall() if cu is not None}
     return atual, anterior_idx, metricas_idx
 
@@ -692,10 +730,9 @@ def cohort_compras(periodo_meses=12):
 
 
 # ───────────────────────── Categorias (por departamento) ─────────────────────────
-def categorias_dados(rbac, codclis=None):
-    """[(codepto, venda_liq, lucro, clientes, produtos)] últimos 12m. codclis = escopo de cadastro."""
-    hoje = hoje_analitico()
-    d12 = hoje - timedelta(days=365)
+def categorias_dados(rbac, codclis=None, periodo="12m"):
+    """[(codepto, venda_liq, lucro, clientes, produtos)] no período (padrão 12m). codclis = escopo de cadastro."""
+    d12, hoje = periodo_sql(periodo)
     w = escopo_where(rbac, "faturamento_vendas")
     if codclis is not None:
         ids = ",".join(str(int(x)) for x in codclis) or "-1"
@@ -744,6 +781,36 @@ def serie_mensal(rbac, d0, d1):
     return rows
 
 
+def serie_positivacao(rbac, d0, d1, codusur=None, codsupervisores=None):
+    """Mês a mês no período: venda (líquida das devoluções do mês), clientes positivados e notas, com o
+    MESMO mês do ano anterior ao lado (linha de comparação dos gráficos). `codusur` = um vendedor (cockpit);
+    `codsupervisores` = times (filtro do admin)."""
+    w = escopo_where(rbac, "faturamento_vendas")
+    if codusur is not None:
+        w += f" AND faturamento_vendas.codusur = {int(codusur)}"
+    if codsupervisores:
+        w += f" AND faturamento_vendas.codsupervisor IN ({','.join(str(int(s)) for s in codsupervisores)})"
+    a0 = menos_um_ano(date(d0.year, d0.month, 1))
+    with analytics_conn() as c:
+        cur = c.cursor()
+        cur.execute(f"""SELECT to_char(date_trunc('month', dtsaida), 'YYYYMM')::int am, {VB},
+                count(DISTINCT codcli) FILTER (WHERE codoper='S'),
+                count(DISTINCT numtransvenda) FILTER (WHERE codoper='S')
+            FROM faturamento_vendas WHERE dtsaida BETWEEN %s AND %s{w} GROUP BY 1""", (a0, d1))
+        por_mes = {am: (float(v), int(cl or 0), int(nt or 0)) for am, v, cl, nt in cur.fetchall()}
+    rows = []
+    y, m = d0.year, d0.month
+    while (y, m) <= (d1.year, d1.month):
+        am = y * 100 + m
+        v, cl, nt = por_mes.get(am, (0.0, 0, 0))
+        va, cla, _ = por_mes.get(am - 100, (None, None, None))
+        rows.append({"AnoMes": am, "Venda": round(v, 2), "Clientes": cl, "Notas": nt,
+                     "VendaAnoAnterior": round(va, 2) if va is not None else None,
+                     "ClientesAnoAnterior": cla, "Parcial": (y, m) == (d1.year, d1.month) and d1.day < calendar.monthrange(y, m)[1]})
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return rows
+
+
 def sazonalidade(rbac):
     """[{Ano, MES, VendaLiquida}] dos últimos 24m."""
     d0, d1 = hoje_analitico() - timedelta(days=730), hoje_analitico()
@@ -788,11 +855,11 @@ def _in_frag(valores, col):
 
 
 # ───────────────────────── Dashboard: top-clientes (por lucro/venda) ─────────────────────────
-def top_clientes(rbac, metrica="lucro", limit=10):
+def top_clientes(rbac, metrica="lucro", limit=10, periodo="12m"):
     """Top N clientes por lucro/venda líquida 12m. Espelha api_dashboard_top_clientes:
     [{CODCLI, CLIENTE, UF, CODUSUR, Venda12m, Lucro12m}]. Venda líq = venda − devolução; lucro =
     (venda−dev) − (custo−custo_dev), somando devolução avulsa."""
-    d0, d1 = periodo_sql("12m")
+    d0, d1 = periodo_sql(periodo)
     wv = escopo_where(rbac, "faturamento_vendas")
     wd = escopo_where(rbac, "faturamento_devolucao")
     wa = escopo_where(rbac, "faturamento_devolucao_avulsa")
@@ -981,13 +1048,24 @@ def radar_board(dias, rbac=None, codclis=None):
         # clientes param e 20 novos entram, o saldo da zero e esconde os 20 que sairam. Medido no
         # BI real: 70,1% dos produtos do board subestimavam, escondendo 14.193 clientes no total,
         # e alguns mostravam ZERO com mais de 100 clientes parados.
-        cur.execute(f"""SELECT codprod, count(*) FROM (
-              SELECT codprod, codcli, max(dtsaida) ult
-                FROM faturamento_vendas
-               WHERE codoper='S' AND dtsaida >= %s{we}
-               GROUP BY codprod, codcli) t
-             WHERE ult < %s GROUP BY codprod""", (d_ant, d_mid))
-        perdidos = {cp: int(n or 0) for cp, n in cur.fetchall() if cp is not None}
+        # Clientes que deixaram de comprar o produto pela régua do CICLO (atrasado + parou: mesma do
+        # detalhe, do app e da Carteira). Conjunto por cliente, não saldo de contagens. Olha quem
+        # comprou o produto nos últimos 12 meses.
+        import pedido as _ped
+        cur.execute(f"""SELECT codprod, codcli, dtsaida FROM faturamento_vendas
+            WHERE codoper='S' AND qt > 0 AND dtsaida >= %s{we} GROUP BY codprod, codcli, dtsaida""",
+                    (h - timedelta(days=730),))
+        datas = {}
+        for cp, cc, dt in cur.fetchall():
+            if cp is not None and cc is not None:
+                datas.setdefault((cp, cc), []).append(dt)
+        perdidos = {}
+        d12 = h - timedelta(days=365)
+        for (cp, cc), ds in datas.items():
+            if max(ds) < d12:
+                continue
+            if _ped.situacao_radar(ds, h, dias)[0] != 'ativo':
+                perdidos[cp] = perdidos.get(cp, 0) + 1
     return rec, ant, perdidos
 
 
@@ -1027,7 +1105,14 @@ def radar_produto_detalhe(codprod, dias, codepto=None):
                 WHERE codepto=%s AND codprod<>%s AND dtsaida >= %s""",
                         (int(codepto), int(codprod), d_rec))
             canib = {r[0] for r in cur.fetchall() if r[0] is not None}
-    return {"cli": cli, "rec": rec, "ant": ant, "canib": canib}
+        # dias de compra do produto por cliente (2 anos): o ritmo de cada um decide a situação
+        cur.execute(f"""SELECT codcli, dtsaida FROM faturamento_vendas
+            WHERE {f_prod} AND codoper='S' AND qt > 0 AND dtsaida >= %s GROUP BY codcli, dtsaida""",
+                    (h - timedelta(days=730),))
+        datas = {}
+        for cc, dt in cur.fetchall():
+            datas.setdefault(cc, []).append(dt)
+    return {"cli": cli, "rec": rec, "ant": ant, "canib": canib, "datas": datas}
 
 
 def radar_cliente_raw(codcli, dias):
@@ -1048,7 +1133,13 @@ def radar_cliente_raw(codcli, dias):
                 for r in cur.fetchall() if r[0] is not None]
         rec = _radar_por_cli_prod(cur, f_cli, d_rec, None, "VendaRec", "QtRec")
         ant = _radar_por_cli_prod(cur, f_cli, d_ant, d_mid, "VendaAnt", "QtAnt")
-    return {"prod": prod, "rec": rec, "ant": ant}
+        cur.execute(f"""SELECT codprod, dtsaida FROM faturamento_vendas
+            WHERE {f_cli} AND codoper='S' AND qt > 0 AND dtsaida >= %s GROUP BY codprod, dtsaida""",
+                    (h - timedelta(days=730),))
+        datas = {}
+        for cp, dt in cur.fetchall():
+            datas.setdefault(cp, []).append(dt)
+    return {"prod": prod, "rec": rec, "ant": ant, "datas": datas}
 
 
 def _radar_por_cli_prod(cur, f_cli, d_ini, d_fim, val_alias, qt_alias):

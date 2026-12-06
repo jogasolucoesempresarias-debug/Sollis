@@ -8,6 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
 <script src="/static/fetch-resiliente.js"></script>
+<script src="/static/periodo.js"></script>
 <link rel="stylesheet" href="/static/tooltips.css">
 <script defer src="/static/tooltips.js"></script>
 <link rel="stylesheet" href="/static/tema.css">
@@ -79,6 +80,7 @@
   <script src="/static/joga-header.js"></script>
 
   <div class="filtros-card">
+    <div class="ff"><div id="selPeriodoV"></div></div>
     <div class="ff">
       <label>Tipo</label>
       <select id="filt_tipovend" onchange="aplicarFiltros()">
@@ -115,12 +117,12 @@
 
   <div class="charts-grid">
     <div class="chart-card">
-      <h3>Top 10 por Venda 12m</h3>
+      <h3 id="h_top10">Top 10 por venda (últimos 12 meses)</h3>
       <div class="chart-wrap"><canvas id="chartTop10"></canvas></div>
     </div>
     <div class="chart-card">
-      <h3 id="h_hist_pos" title="Cobertura da carteira = % da carteira ativa (clientes cadastrados no vendedor, com compra em 12 meses) que comprou — de qualquer vendedor — nos 60 dias até o fim do mês fechado. É a mesma régua do Gerencial (meta 100%). Vendedores com base ativa menor que 5 ficam fora (caixa/balcão).">Distribuição: Cobertura da base</h3>
-      <div class="chart-wrap"><canvas id="chartHistPos"></canvas></div>
+      <h3 id="h_pos_mes" title="Clientes diferentes que compraram em cada mês (do time filtrado), com o mesmo mês do ano anterior tracejado. O mês corrente ainda está em andamento.">Clientes positivados mês a mês</h3>
+      <div class="chart-wrap"><canvas id="chartPosMes"></canvas></div>
     </div>
   </div>
 
@@ -138,7 +140,7 @@
             <th>Tipo</th>
             <th>Time (Supervisor)</th>
             <th>UF</th>
-            <th class="num" onclick="ordenarPor('venda_liq')">Venda 12m</th>
+            <th class="num" id="th_venda" onclick="ordenarPor('venda_liq')">Venda 12m</th>
             <th class="num" onclick="ordenarPor('lucro')">Lucro 12m</th>
             <th class="num" onclick="ordenarPor('ticket_medio')">Ticket</th>
             <th class="num" id="th_pos" onclick="ordenarPor('taxa_positivacao')" title="Cobertura da carteira: % da carteira ativa (clientes cadastrados no vendedor, com compra em 12 meses) que comprou — de qualquer vendedor — nos 60 dias até o fim do mês fechado. É a mesma régua do Gerencial (meta 100%). Nunca passa de 100%. '—' = base ativa menor que 5 (caixa/balcão, não é parâmetro).">Cobertura base</th>
@@ -148,7 +150,7 @@
             <th class="num" onclick="ordenarPor('marca_medio')" title="Marcas distintas por cliente atendido no mês fechado">Marcas</th>
             <th class="num" onclick="ordenarPor('alcance')" title="Alcance = tudo que ele atendeu no mês ÷ base ativa. Pode passar de 100% (atende clientes de outras bases). Informativo — não mede a cobertura da base.">Alcance</th>
             <th class="num" onclick="ordenarPor('clientes_unicos')">Clientes</th>
-            <th class="num" onclick="ordenarPor('yoy_receita')">YoY</th>
+            <th class="num" onclick="ordenarPor('yoy_receita')" title="Venda do período contra o mesmo período do ano anterior">YoY</th>
           </tr>
         </thead>
         <tbody id="tbody"></tbody>
@@ -217,6 +219,7 @@ async function loadVendedores() {
   if (_filtros.supervisor) params.set('supervisor', _filtros.supervisor);
   if (_filtros.uf) params.set('uf', _filtros.uf);
   if (_filtros.busca) params.set('busca', _filtros.busca);
+  params.set('periodo', Periodo.valor('vendedores'));
 
   const r = await fetchJSON('/api/vendedores?' + params.toString());
   _todos = r.vendedores || [];
@@ -276,6 +279,7 @@ function renderTudo() {
   renderTabela(ord);
   renderTop10(ord);
   renderHistPos(ord);
+  carregarPosMes();
   document.getElementById('tabela_total').textContent = NUM.format(_todos.length);
 }
 
@@ -316,7 +320,7 @@ function renderTop10(rows) {
     type: 'bar',
     data: {
       labels: top.map(v => v.nome.slice(0, 22) + (v.nome.length > 22 ? '…' : '')),
-      datasets: [{ label: 'Venda 12m', data: top.map(v => v.venda_liq), backgroundColor: '#38bdf8' }]
+      datasets: [{ label: 'Venda', data: top.map(v => v.venda_liq), backgroundColor: '#38bdf8' }]
     },
     options: {
       indexAxis: 'y', responsive: true, maintainAspectRatio: false,
@@ -332,7 +336,48 @@ function foraTip(v) {
     + `${t.ficticio || 0} de código fictício (transferência/prospecção) · ${t.rca_inativo || 0} de RCA inativo — os dois últimos são cadastro a transferir`;
 }
 
+// Positivação mês a mês do time filtrado (substitui a distribuição da cobertura, que já está na tabela).
+// Período curto (um mês) não faz série: aí o gráfico mostra os últimos 12 meses.
+async function carregarPosMes() {
+  let per = Periodo.valor('vendedores');
+  if (['mes_atual', 'mes_anterior'].includes(per)) per = '12m';
+  if (per.startsWith('range:')) { const [, a, b] = per.split(':'); if ((new Date(b) - new Date(a)) / 864e5 < 80) per = '12m'; }
+  const p = new URLSearchParams({periodo: per});
+  if (_filtros.supervisor) p.set('supervisor', _filtros.supervisor);
+  try {
+    const d = await fetchJSON('/api/serie/positivacao?' + p.toString());
+    graficoPositivacao('chartPosMes', d.rows);
+  } catch (e) { console.warn('positivação mês a mês:', e); }
+}
+
+function graficoPositivacao(id, rows) {
+  const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const lab = rows.map(r => MES[r.AnoMes % 100 - 1] + '/' + String(Math.floor(r.AnoMes / 100)).slice(2) + (r.Parcial ? '*' : ''));
+  drawChart(id, {
+    type: 'bar',
+    data: {
+      labels: lab,
+      datasets: [
+        { type: 'bar', label: 'Clientes positivados', data: rows.map(r => r.Clientes), backgroundColor: '#38bdf8', order: 2 },
+        { type: 'line', label: 'Mesmo mês do ano anterior', data: rows.map(r => r.ClientesAnoAnterior), borderColor: '#a78bfa',
+          borderDash: [6, 4], pointRadius: 2, tension: 0.3, spanGaps: true, order: 1 },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: true, position: 'bottom' },
+        tooltip: { callbacks: { footer: it => rows[it[0].dataIndex].Parcial ? 'mês em andamento' : '' } } },
+      scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+    }
+  });
+}
+
 function renderHistPos(rows) {
+  if (!document.getElementById('chartHistPos')) {   // o gráfico da distribuição saiu: só o rótulo da coluna
+    const mes = rows.find(v => v.positivacao_mes)?.positivacao_mes;
+    if (mes) document.getElementById('th_pos').textContent = `Cobertura base ${String(mes).slice(4)}/${String(mes).slice(2, 4)}`;
+    return;
+  }
   // Cobertura da carteira (régua única, cobertura.cobertura_por_dono) fica entre 0 e 100%. Sem base mínima → fora.
   const bins = [{label: '0-20%', min: 0, max: 0.2, count: 0}, {label: '20-40%', min: 0.2, max: 0.4, count: 0},
                 {label: '40-60%', min: 0.4, max: 0.6, count: 0}, {label: '60-80%', min: 0.6, max: 0.8, count: 0},
@@ -401,7 +446,18 @@ function ordenarPor(campo) {
   renderTudo();
 }
 
+function rotularPeriodoV() {
+  const r = Periodo.rotulo('vendedores');
+  document.getElementById('h_top10').textContent = `Top 10 por venda (${r})`;
+  document.getElementById('th_venda').textContent = `Venda (${r})`;
+}
+
 async function carregarTudo() {
+  Periodo.montar(document.getElementById('selPeriodoV'), {
+    chave: 'vendedores', padrao: '12m', opcoes: ['mes_atual', 'mes_anterior', '3m', '6m', 'ytd', '12m', 'ano_anterior', 'custom'],
+    aoMudar: () => { rotularPeriodoV(); loadVendedores(); },
+  });
+  rotularPeriodoV();
   try {
     await loadMe();
     await loadSupervisores();   // popula _supMap antes do dropdown

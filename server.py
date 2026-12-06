@@ -157,9 +157,15 @@ def _geracao_cache():
         v = int(_R.get('multpel:cache:geracao') or 0)
     except (redis.RedisError, ValueError):
         v = 0
+    if v != _GER_VISTA['v']:          # base mudou (carga/troca): o "hoje" da base também pode ter mudado
+        _GER_VISTA['v'] = v
+        provider_sql.esquecer_hoje()
     if has_request_context():
         g.geracao_cache = v
     return v
+
+
+_GER_VISTA = {'v': None}
 
 
 def _cache_ns_todas(padrao):
@@ -2133,17 +2139,36 @@ def _yoy_mes_meta(janelas):
     }
 
 
+_PERIODOS = ('mes_atual', 'mes_anterior', '3m', '6m', 'ytd', '12m', 'ano_anterior', '24m')
+
+
+def _periodo_req(padrao):
+    """?periodo= validado (o mesmo seletor em todas as telas: static/periodo.js). Inválido → padrão."""
+    p = (request.args.get('periodo') or padrao).strip()
+    if p in _PERIODOS:
+        return p
+    m = re.fullmatch(r'range:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})', p)
+    if m and m.group(1) <= m.group(2):
+        try:
+            datetime.strptime(m.group(1), '%Y-%m-%d'); datetime.strptime(m.group(2), '%Y-%m-%d')
+            return p
+        except ValueError:
+            pass
+    return padrao
+
+
 @app.route('/api/dashboard/kpis')
 @login_required
 def api_dashboard_kpis():
     sup = _supervisores_filtro()
-    key = cache_key_for_user('dashboard:kpis', {'supervisor': _sup_cache_key(sup)})
+    periodo = _periodo_req('mes_atual')
+    key = cache_key_for_user('dashboard:kpis:v2', {'supervisor': _sup_cache_key(sup), 'periodo': periodo})
     cached = _cache_get(key)
     if cached:
         return jsonify(cached)
 
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
-        resp = provider_sql.dashboard_kpis(_rbac_sql())
+        resp = provider_sql.dashboard_kpis(_rbac_sql(), periodo)
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
 
@@ -2530,13 +2555,15 @@ def api_dashboard_top_clientes():
         metrica = 'lucro'
 
     sup = _supervisores_filtro()
-    key = cache_key_for_user('dashboard:top-clientes', {'metrica': metrica, 'limit': limit, 'supervisor': _sup_cache_key(sup)})
+    periodo = _periodo_req('12m')
+    key = cache_key_for_user('dashboard:top-clientes', {'metrica': metrica, 'limit': limit, 'supervisor': _sup_cache_key(sup),
+                                                        'periodo': periodo})
     cached = _cache_get(key)
     if cached:
         return jsonify(cached)
 
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
-        rows = provider_sql.top_clientes(_rbac_sql(), metrica, limit)
+        rows = provider_sql.top_clientes(_rbac_sql(), metrica, limit, periodo)
         resp = {'ok': True, 'rows': rows, 'metrica': metrica}
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
@@ -6152,7 +6179,7 @@ def _montar_ranking_vendedores(atual, anterior_idx, metricas_idx, key):
     return out
 
 
-def _carregar_ranking_vendedores(role=None, codusur=None, codsupervisor=None):
+def _carregar_ranking_vendedores(role=None, codusur=None, codsupervisor=None, periodo='12m'):
     """Roda 3 queries DAX em paralelo (vendas 12m atual + vendas 12m anterior + metricas),
     monta lista de vendedores com KPIs+YoY+rank. Cache 1h (chave inclui RBAC do user).
     Filtra técnicos e BLOQUEIO='S'. Não aplica filtros do request — quem faz é o endpoint.
@@ -6171,14 +6198,14 @@ def _carregar_ranking_vendedores(role=None, codusur=None, codsupervisor=None):
         f"role={role or 'anon'}",
         f"usur={codusur if codusur is not None else '-'}",
         f"supv={','.join(str(s) for s in rbac_sups) if rbac_sups else '-'}",
-    ])
+    ] + ([f"periodo={periodo}"] if periodo != '12m' else []))
     cached = _cache_get(key)
     if cached:
         return cached
 
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
         dados = provider_sql.ranking_vendedores_dados(
-            {'role': role, 'codusur': codusur, 'supervisores': rbac_sups})
+            {'role': role, 'codusur': codusur, 'supervisores': rbac_sups}, periodo)
         return _montar_ranking_vendedores(*dados, key)
 
     if role == 'admin':
@@ -6236,8 +6263,9 @@ def api_vendedores():
     supervisor = request.args.get('supervisor')
     uf = request.args.get('uf')
     busca = (request.args.get('busca') or '').strip().lower()
+    periodo = _periodo_req('12m')
 
-    vendedores = _carregar_ranking_vendedores()
+    vendedores = _carregar_ranking_vendedores(periodo=periodo)
 
     filtrados = vendedores
     if not incluir_internos and tipovend:
@@ -6264,7 +6292,7 @@ def api_vendedores():
                      if busca in (v.get('nome') or '').lower()
                      or busca in str(v.get('codusur') or '')]
 
-    return jsonify({'ok': True, 'total': len(filtrados), 'vendedores': filtrados})
+    return jsonify({'ok': True, 'total': len(filtrados), 'vendedores': filtrados, 'periodo': periodo})
 
 
 def _carregar_perfil_vendedor(codusur):
@@ -6388,7 +6416,9 @@ def api_vendedor(codusur):
     vmap = _carregar_vendedores_map()
     sup_nome = None
     if perfil.get('codsupervisor'):
-        sup_v = vmap.get(str(perfil['codsupervisor']))
+        # o nome vem do cadastro de SUPERVISORES (pcsuperv). Buscava no de vendedores: o RCA que tem o
+        # mesmo número do time aparecia como supervisor do time (o RCA 1 virava "supervisor" do time 1)
+        sup_v = (_carregar_supervisores_map() or {}).get(str(perfil['codsupervisor']))
         sup_nome = sup_v.get('nome') if sup_v else None
 
     # Carteira: contagem cadastrados + positivados + champions + at_risk via carteira_full
@@ -6428,6 +6458,37 @@ def api_vendedor(codusur):
         },
         'comparativo_equipe': comparativo,
     }
+    _cache_set(key, resp, 'dax_agregado')
+    return jsonify(resp)
+
+
+@app.route('/api/serie/positivacao')
+@login_required
+def api_serie_positivacao():
+    """Mês a mês: venda, clientes positivados e notas, com o mesmo mês do ano anterior (linha de comparação).
+    ?periodo= · ?codusur= (cockpit de um vendedor) · ?supervisor= (times, só admin/viewer)."""
+    if CONFIG['data_source'] != 'postgres':
+        return jsonify({'ok': False, 'error': 'Disponível só com a base em banco'}), 400
+    periodo = _periodo_req('12m')
+    cu = request.args.get('codusur')
+    try:
+        cu = int(cu) if cu not in (None, '') else None
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Vendedor inválido'}), 400
+    if cu is not None and not pode_acessar_vendedor(cu):
+        return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
+    sup = _supervisores_filtro() if session.get('role') in ('admin', 'viewer') else None
+    key = cache_key_for_user('serie:positivacao:v1', {'periodo': periodo, 'cu': cu if cu is not None else '-',
+                                                       'supervisor': _sup_cache_key(sup)})
+    cached = _cache_get(key)
+    if cached:
+        return jsonify(cached)
+    d0, d1 = provider_sql.periodo_sql(periodo)
+    rbac = _rbac_sql()
+    if cu is not None and session.get('role') in ('admin', 'viewer', 'supervisor'):
+        rbac = {'role': 'admin'}   # o cockpit é DAQUELE vendedor (o acesso já foi conferido acima)
+    rows = provider_sql.serie_positivacao(rbac, d0, d1, codusur=cu, codsupervisores=sup)
+    resp = {'ok': True, 'periodo': periodo, 'de': d0.isoformat(), 'ate': d1.isoformat(), 'rows': rows}
     _cache_set(key, resp, 'dax_agregado')
     return jsonify(resp)
 
@@ -6623,7 +6684,8 @@ def api_categorias():
     PIVOT: usa CODEPTO em vez de CODCATEGORIA (92% NULL).
     """
     sup = _supervisores_filtro()
-    key = cache_key_for_user('categorias:ranking:v1', {'supervisor': _sup_cache_key(sup)})
+    periodo = _periodo_req('12m')
+    key = cache_key_for_user('categorias:ranking:v1', {'supervisor': _sup_cache_key(sup), 'periodo': periodo})
     cached = _cache_get(key)
     if cached:
         return jsonify(cached)
@@ -6632,7 +6694,7 @@ def api_categorias():
         cod = None
         if session.get('role') not in ('admin', 'viewer'):
             cod = {c['codcli'] for c in _carteira_no_escopo() if c.get('codcli') is not None}
-        rows = provider_sql.categorias_dados({'role': 'admin'}, codclis=cod)
+        rows = provider_sql.categorias_dados({'role': 'admin'}, codclis=cod, periodo=periodo)
     else:
         # Carteira por CADASTRO: admin agrega tudo (+ override ?supervisor= do dashboard);
         # supervisor/vendedor restringem aos codclis do cadastro (sem RBAC de venda).
@@ -7644,16 +7706,16 @@ def _radar_filtrar_carteira_idx(carteira_idx):
     return carteira_idx
 
 
-def _radar_status(dias_parado, venda_rec, venda_ant, dias):
-    """Classifica o cliente em relação ao produto:
-    perdido (≥2×dias ou nunca) · parou (≥dias) · esfriando (comprou mas volume caiu >50%) · ativo."""
-    if dias_parado is None or dias_parado >= 2 * dias:
-        return 'perdido'
-    if dias_parado >= dias:
+def _radar_status(dias_parado, venda_rec, venda_ant, dias, datas=None, hoje=None):
+    """Situação do cliente em relação ao produto — a MESMA régua do app e da Carteira (pedido.situacao_radar):
+    ativo (comprando, dentro do ciclo dele) · atrasado (passou do ciclo) · parou (3× o ciclo sem comprar).
+    Sem as datas (caminho DAX) cai na janela: até 1 janela ativo, até 2 atrasado, depois parou.
+    (Antes: parou/perdido por janela fixa e "esfriando" por queda de volume — sem olhar o ciclo.)"""
+    if datas and hoje:
+        return ped_mod.situacao_radar(datas, hoje, dias)[0]
+    if dias_parado is None or dias_parado > 2 * dias:
         return 'parou'
-    if venda_ant > 0 and venda_rec < 0.5 * venda_ant:
-        return 'esfriando'
-    return 'ativo'
+    return 'atrasado' if dias_parado > dias else 'ativo'
 
 
 def _radar_detalhe_rows(codprod, dias):
@@ -7706,6 +7768,7 @@ SUMMARIZECOLUMNS(
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
         _det = provider_sql.radar_produto_detalhe(codprod, dias, codepto)
         cli_rows, rec_idx, ant_idx, canib = _det['cli'], _det['rec'], _det['ant'], _det['canib']
+        datas_idx = _det.get('datas') or {}
         hoje = provider_sql.hoje_analitico()
     else:
         resultados = _executar_dax_paralelo_n(queries, max_workers=4)
@@ -7735,8 +7798,9 @@ SUMMARIZECOLUMNS(
         qt_rec    = (rec_idx.get(cc, {}).get('QtRec')) or 0
         venda_ant = (ant_idx.get(cc, {}).get('VendaAnt')) or 0
         qt_ant    = (ant_idx.get(cc, {}).get('QtAnt')) or 0
-        status = _radar_status(dias_parado, venda_rec, venda_ant, dias)
-        parou = status in ('parou', 'perdido')
+        ds = (datas_idx.get(cc) if CONFIG['data_source'] == 'postgres' else None) or None
+        status = _radar_status(dias_parado, venda_rec, venda_ant, dias, ds, hoje)
+        parou = status in ('atrasado', 'parou')
         meta = carteira_idx.get(cc, {})
         linhas.append({
             'codcli':        cc,
@@ -7755,6 +7819,7 @@ SUMMARIZECOLUMNS(
             'venda_ant':     round(venda_ant, 2),
             'qt_ant':        round(qt_ant, 2),
             'status':        status,
+            'ritmo_dias':    ped_mod.ritmo_produto(ds, hoje) if ds else None,
             # parou DESTE produto mas comprou OUTRO do mesmo depto → trocou (não é churn puro)
             'trocou':        bool(parou and cc in canib),
         })
@@ -7776,7 +7841,7 @@ def api_radar_produto(codprod):
 
     sup = _supervisores_filtro()
     vend = _radar_vendedor_filtro()
-    key = cache_key_for_user(f'radar:produto:{codprod}',
+    key = cache_key_for_user(f'radar:produto:{codprod}:v2',
                              {'dias': dias, 'supervisor': _sup_cache_key(sup), 'vendedor': vend if vend is not None else '-'})
     cached = _cache_get(key)
     if cached:
@@ -7786,7 +7851,7 @@ def api_radar_produto(codprod):
 
     deptos_nomes = _carregar_deptos_map()['deptos']
     codepto = info.get('codepto')
-    parados = [c for c in linhas if c['status'] in ('parou', 'perdido')]
+    parados = [c for c in linhas if c['status'] in ('atrasado', 'parou')]
     resp = {
         'ok': True,
         'codprod': codprod,
@@ -7801,7 +7866,9 @@ def api_radar_produto(codprod):
         'kpis': {
             'clientes':         len(linhas),
             'parados':          len(parados),
-            'esfriou_ou_parou': sum(1 for c in linhas if c['status'] in ('esfriando', 'parou', 'perdido')),
+            'esfriou_ou_parou': len(parados),   # compat: hoje = atrasados + pararam
+            'atrasados':        sum(1 for c in linhas if c['status'] == 'atrasado'),
+            'pararam':          sum(1 for c in linhas if c['status'] == 'parou'),
             'trocaram':         sum(1 for c in parados if c['trocou']),
             'receita_em_risco': round(sum(c['venda_12m'] for c in parados), 2),
         },
@@ -7935,7 +8002,7 @@ def _radar_board_payload(dias):
     # `clientes_perdidos` por CONJUNTO. **Suba sempre que mudar o resultado desta funcao.**
     # v3 (10/2026): o payload ganhou `por_fornec` (cards de total do board); v4: lista `alta`.
     key = cache_key_for_user('radar:board',
-                             {'v': 4, 'dias': dias, 'supervisor': _sup_cache_key(sup),
+                             {'v': 5, 'dias': dias, 'supervisor': _sup_cache_key(sup),
                               'vendedor': vend if vend is not None else '-'})
     cached = _cache_get(key)
     if cached:
@@ -8080,7 +8147,7 @@ SUMMARIZECOLUMNS(
 # Métricas de ordenação do board (mesmas do select "Ordenar board por" do front).
 _RADAR_BOARD_METRICAS = {
     'queda_receita':     'Receita em risco',
-    'clientes_perdidos': 'Clientes perdidos',
+    'clientes_perdidos': 'Clientes que pararam (pelo ciclo)',
     'pct_queda':         '% de queda',
 }
 
@@ -8356,12 +8423,12 @@ def api_radar_board():
                     'rows': full[:limit], 'totais': totais})
 
 
-_RADAR_STATUS_PT = {'ativo': 'Comprando', 'esfriando': 'Esfriando', 'parou': 'Parou', 'perdido': 'Perdido'}
+_RADAR_STATUS_PT = {'ativo': 'Comprando', 'atrasado': 'Atrasado', 'parou': 'Parou'}
 
 
 def _radar_situacao(c):
     """Rótulo troca-vs-abandono pra quem parou; vazio pra quem ainda compra."""
-    if c['status'] not in ('parou', 'perdido'):
+    if c['status'] not in ('atrasado', 'parou'):
         return ''
     return 'Trocou (outro do depto)' if c.get('trocou') else 'Abandonou'
 
@@ -8423,7 +8490,7 @@ def _gerar_pdf_radar_produto(produto, linhas, dias=60):
 
     story = []
     story.append(Paragraph(f"<b>JOGA Analytics</b> — Radar · {produto.get('descricao') or ''}", titulo_style))
-    parados = [c for c in linhas if c['status'] in ('parou', 'perdido')]
+    parados = [c for c in linhas if c['status'] in ('atrasado', 'parou')]
     sub = (f"Gerado em {_date.today().strftime('%d/%m/%Y')} · {produto.get('depto_nome') or ''}"
            f" · {produto.get('fornec_nome') or ''} · {len(linhas)} clientes · {len(parados)} pararam (≥ {dias} dias)")
     story.append(Paragraph(sub, sub_style))
@@ -8587,6 +8654,7 @@ SUMMARIZECOLUMNS(
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
         _rc = provider_sql.radar_cliente_raw(codcli, dias)
         prod_rows, rec_idx, ant_idx = _rc['prod'], _rc['rec'], _rc['ant']
+        datas_prod = _rc.get('datas') or {}
         hoje = provider_sql.hoje_analitico()
     else:
         resultados = _executar_dax_paralelo_n(queries, max_workers=3)
@@ -8614,9 +8682,10 @@ SUMMARIZECOLUMNS(
         qt_rec    = (rec_idx.get(cp, {}).get('QtRec')) or 0
         venda_ant = (ant_idx.get(cp, {}).get('VendaAnt')) or 0
         qt_ant    = (ant_idx.get(cp, {}).get('QtAnt')) or 0
-        status = _radar_status(dias_parado, venda_rec, venda_ant, dias)
-        if status not in ('parou', 'perdido'):
-            continue  # só o que o cliente DEIXOU de comprar
+        ds = (datas_prod.get(cp) if CONFIG['data_source'] == 'postgres' else None) or None
+        status = _radar_status(dias_parado, venda_rec, venda_ant, dias, ds, hoje)
+        if status not in ('atrasado', 'parou'):
+            continue  # só o que o cliente DEIXOU de comprar (passou do ciclo dele)
         info = prod_map.get(str(cp)) or {}
         codepto = info.get('codepto')
         linhas.append({
@@ -11408,6 +11477,7 @@ def _montar_pedido(body, cliente_do_pedido=None):
     desc_cond = float(cond['desconto_pct']) if cond else 0.0
     a_vista = desc_cond > 0
     calc, totais = ped_mod.calcular(itens, a_vista=a_vista, desconto_avista_pct=desc_cond)
+    abaixo = ped_mod.abaixo_do_limite(calc, tabela)   # limite de comissão: vai para autorização da diretoria
     if cfg['pedido_minimo'] and float(totais['total']) < cfg['pedido_minimo']:
         raise ValueError(f"Pedido mínimo: R$ {cfg['pedido_minimo']:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.'))
     codusur = int(session['codusur']) if _eh_vendedor() else dono
@@ -11415,7 +11485,7 @@ def _montar_pedido(body, cliente_do_pedido=None):
     cab = {'uuid': (body.get('uuid') or '').strip() or None, 'empresa': empresa, 'codcli': codcli,
            'cliente_nome': cli_nome, 'cliente_novo': cliente_novo, 'codusur': codusur,
            'vendedor_nome': vend_nome or session.get('nome'), 'prazo': prazo, 'a_vista': a_vista,
-           'observacao': (body.get('observacao') or '').strip() or None}
+           'observacao': (body.get('observacao') or '').strip() or None, 'abaixo_limite': abaixo}
     return cab, calc, totais
 
 
@@ -11441,7 +11511,8 @@ def api_vendas_simular():
         return jsonify({'ok': False, 'error': str(e)}), 403
     except ValueError as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
-    return jsonify(_json_decimais({'ok': True, 'itens': itens, 'totais': totais, 'avisos': _avisos_pedido(totais)}))
+    return jsonify(_json_decimais({'ok': True, 'itens': itens, 'totais': totais,
+                                   'avisos': _avisos_pedido(totais, cab.get('abaixo_limite'))}))
 
 
 def _pct_desconto(desconto_tabela, total_itens):
@@ -11450,13 +11521,17 @@ def _pct_desconto(desconto_tabela, total_itens):
     return d / (s + d) * 100 if d > 0 and s + d > 0 else 0.0
 
 
-def _avisos_pedido(totais):
+def _avisos_pedido(totais, abaixo_limite=None):
     cfg = _vendas_config()
+    avisos = []
     pct = _pct_desconto(totais.get('desconto_tabela'), totais.get('subtotal'))
     if cfg['desconto_max_pct'] and pct > cfg['desconto_max_pct']:
-        return [f"Desconto de {pct:.1f}% sobre a tabela — acima do limite de {cfg['desconto_max_pct']:g}%. "
-                "O pedido chega marcado para o escritório conferir."]
-    return []
+        avisos.append(f"Desconto de {pct:.1f}% sobre a tabela — acima do limite de {cfg['desconto_max_pct']:g}%. "
+                      "O pedido chega marcado para o escritório conferir.")
+    if abaixo_limite:
+        avisos.append("Preço abaixo do limite de comissão em " + ", ".join(i['descricao'] for i in abaixo_limite)
+                      + ": o pedido precisa da autorização da diretoria antes do faturamento e a comissão é reduzida.")
+    return avisos
 
 
 @app.route('/api/vendas/pedidos', methods=['POST'])
@@ -11655,7 +11730,7 @@ def api_faturamento_fila():
         r['desconto_pct'] = round(_pct_desconto(r.get('desconto_tabela'), r.get('subtotal') or r.get('total')), 1)
         r['desconto_acima_max'] = bool(lim and r['desconto_pct'] > lim)
     return jsonify({'ok': True, 'pedidos': rows, 'resumo': resumo, 'pode_operar': _pode_operar_fila(),
-                    'athenas': _athenas_info()})
+                    'pode_autorizar': session.get('role') == 'admin', 'athenas': _athenas_info()})
 
 
 @app.route('/api/faturamento/pedidos/<int:pid>')
@@ -11731,6 +11806,16 @@ def api_faturamento_cancelar(pid):
 def api_faturamento_iniciar(pid):
     body = request.get_json() or {}
     return _acao_fila(pid, lambda c: ped_mod.iniciar_faturamento(c, pid, _usuario_evento(), body.get('versao')))
+
+
+@app.route('/api/faturamento/pedidos/<int:pid>/autorizar', methods=['POST'])
+@login_required
+def api_faturamento_autorizar(pid):
+    """Preço abaixo do limite de comissão: só ADMINISTRADOR autoriza (a diretoria)."""
+    if session.get('role') != 'admin':
+        return jsonify({'ok': False, 'error': 'Só um administrador autoriza preço abaixo do limite'}), 403
+    body = request.get_json() or {}
+    return _acao_fila(pid, lambda c: ped_mod.autorizar(c, pid, _usuario_evento(), body.get('obs')))
 
 
 @app.route('/api/faturamento/pedidos/<int:pid>/devolver', methods=['POST'])

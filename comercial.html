@@ -97,9 +97,9 @@
         <option value="fora">Fora da tabela / sem preço</option><option value="inativo">Desativados</option></select>
     </div>
     <div class="painel"><table>
-      <thead><tr><th>Produto</th><th class="num">Varejo</th><th class="num">Atacado</th><th class="num">IPI</th><th class="num">Meta</th>
+      <thead><tr><th>Produto</th><th class="num">Varejo</th><th class="num">Atacado</th><th class="num" title="Limite de comissão: abaixo dele o pedido precisa de autorização">Limite</th><th class="num">IPI</th><th class="num">Meta</th>
         <th class="num">Último praticado</th><th>Situação</th></tr></thead>
-      <tbody id="tPrecos"><tr><td colspan="7" class="vazio">Carregando…</td></tr></tbody></table></div>
+      <tbody id="tPrecos"><tr><td colspan="8" class="vazio">Carregando…</td></tr></tbody></table></div>
   </section>
 
   <section id="s_condicoes" hidden>
@@ -154,7 +154,7 @@ function aba(n) {
 // ── preços ──
 async function carregarPrecos() {
   try { PRODUTOS = (await api('/api/admin/precos')).produtos; pintarPrecos(); }
-  catch (e) { document.getElementById('tPrecos').innerHTML = `<tr><td colspan="7" class="vazio">${esc(e.message)}</td></tr>`; }
+  catch (e) { document.getElementById('tPrecos').innerHTML = `<tr><td colspan="8" class="vazio">${esc(e.message)}</td></tr>`; }
 }
 function pintarPrecos() {
   const q = document.getElementById('q').value.trim().toLowerCase(), f = document.getElementById('fprec').value;
@@ -163,16 +163,16 @@ function pintarPrecos() {
   let grupo, html = '';
   for (const p of l) {
     const g = p.na_tabela ? (p.grupo || 'Sem grupo') : 'Fora da tabela de preços';
-    if (g !== grupo) { grupo = g; html += `<tr class="grupo"><td colspan="7">${esc(g)}</td></tr>`; }
+    if (g !== grupo) { grupo = g; html += `<tr class="grupo"><td colspan="8">${esc(g)}</td></tr>`; }
     const sit = !p.na_tabela ? '<span class="badge b-fora">fora da tabela</span>' : !p.ativo ? '<span class="badge b-off">desativado</span>'
       : p.varejo == null ? '<span class="badge b-fora">sem preço</span>' : '<span class="badge b-ok">na tabela</span>';
     html += `<tr class="lin" onclick="abrirPreco(${p.codprod})"><td><b>${esc(p.descricao)}</b> <span class="dim">${esc(p.unidade || '')}</span></td>
-      <td class="num">${BRL(p.varejo)}</td><td class="num">${BRL(p.atacado)}</td><td class="num">${p.ipi_pct ? NUM(p.ipi_pct) + '%' : '—'}</td>
+      <td class="num">${BRL(p.varejo)}</td><td class="num">${BRL(p.atacado)}</td><td class="num">${BRL(p.col_extra)}</td><td class="num">${p.ipi_pct ? NUM(p.ipi_pct) + '%' : '—'}</td>
       <td class="num">${p.meta != null ? NUM(p.meta, 0) : '—'}</td>
       <td class="num">${p.ultimo_preco != null ? BRL(p.ultimo_preco) : '—'}${p.ultima_venda ? `<div class="dim">${new Date(p.ultima_venda + 'T12:00').toLocaleDateString('pt-BR')}</div>` : ''}</td>
       <td>${sit}</td></tr>`;
   }
-  document.getElementById('tPrecos').innerHTML = html || '<tr><td colspan="7" class="vazio">Nenhum produto.</td></tr>';
+  document.getElementById('tPrecos').innerHTML = html || '<tr><td colspan="8" class="vazio">Nenhum produto.</td></tr>';
 }
 document.getElementById('q').addEventListener('input', pintarPrecos);
 document.getElementById('fprec').addEventListener('change', pintarPrecos);
@@ -192,7 +192,7 @@ async function abrirPreco(cod, msg, tipo) {
       <div><label>Atacado (R$)</label><input name="atacado" inputmode="decimal" value="${v(p.atacado)}"></div>
       <div><label>IPI %</label><input name="ipi_pct" inputmode="decimal" value="${v(p.ipi_pct)}"></div>
       <div><label>Meta (qtd/mês)</label><input name="meta" inputmode="decimal" value="${v(p.meta)}"></div>
-      <div><label>Coluna extra da tabela</label><input name="col_extra" inputmode="decimal" value="${v(p.col_extra)}"></div>
+      <div><label title="Preço mínimo: abaixo dele o pedido precisa da autorização da diretoria e a comissão do vendedor é reduzida">Limite de comissão (preço mínimo)</label><input name="col_extra" inputmode="decimal" value="${v(p.col_extra)}"></div>
       <div><label>Situação</label><select name="ativo"><option value="1" ${p.ativo || !p.na_tabela ? 'selected' : ''}>Ativo (aparece no pedido)</option><option value="0" ${p.na_tabela && !p.ativo ? 'selected' : ''}>Desativado</option></select></div>
       <div class="inteira"><label>Motivo da mudança (opcional, vai para o registro)</label><input name="motivo" placeholder="Ex.: reajuste de dezembro"></div>
     </form>

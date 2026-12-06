@@ -10,6 +10,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0"></script>
 <script src="/static/fetch-resiliente.js"></script>
+<script src="/static/periodo.js"></script>
 <link rel="stylesheet" href="/static/tooltips.css">
 <script defer src="/static/tooltips.js"></script>
 <link rel="stylesheet" href="/static/drill-cliente.css">
@@ -207,15 +208,21 @@
     <div id="chipsSup" class="chips"><span class="chips-empty">Sem filtro — visão geral (empresa toda)</span></div>
   </div>
 
+  <!-- Período (vale para os cards e as listas; o gráfico de 12 meses e o YoY seguem fixos) -->
+  <div class="filter-bar" id="periodoBar" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+    <div id="selPeriodo"></div>
+    <span id="periodoInfo" style="font-size:.78rem;color:var(--text-dim)"></span>
+  </div>
+
   <!-- KPIs primários -->
   <div class="kpi-grid row-prim">
     <div class="kpi-card">
-      <div class="label">Venda Líquida (mês atual)</div>
+      <div class="label" id="lbl_venda">Venda Líquida (mês atual)</div>
       <div class="value" id="k_venda">—</div>
       <div class="yoy" id="k_venda_yoy">&nbsp;</div>
     </div>
     <div class="kpi-card">
-      <div class="label">Lucro Total (mês atual)</div>
+      <div class="label" id="lbl_lucro">Lucro Total (mês atual)</div>
       <div class="value" id="k_lucro">—</div>
       <div class="yoy" id="k_lucro_yoy">&nbsp;</div>
     </div>
@@ -238,7 +245,7 @@
       <div class="value" id="k_ticket">—</div>
     </div>
     <div class="kpi-card">
-      <div class="label">Mix Médio</div>
+      <div class="label" title="Produtos diferentes comprados, em média, por cliente positivado no período">Mix médio (produtos por cliente)</div>
       <div class="value" id="k_mix">—</div>
     </div>
     <div class="kpi-card">
@@ -267,7 +274,7 @@
   <div class="tables-2col">
     <!-- Top 10 departamentos por lucro (clique → clientes) -->
     <div class="table-card">
-      <h3 data-tip-key="Top 10 departamentos por lucro (12m)">Top 10 departamentos por venda (12m) — clique para ver os clientes</h3>
+      <h3 data-tip-key="Top 10 departamentos por lucro (12m)">Top 10 departamentos por venda (<span class="rot-per">12m</span>) — clique para ver os clientes</h3>
       <div class="table-scroll">
         <table>
           <thead>
@@ -286,7 +293,7 @@
 
     <!-- Top 10 vendedores por lucro (escondido p/ vendedor) -->
     <div class="table-card hidden" id="cardVendedores">
-      <h3>Top 10 vendedores por venda (12m)</h3>
+      <h3>Top 10 vendedores por venda (<span class="rot-per">12m</span>)</h3>
       <div class="table-scroll">
         <table>
           <thead>
@@ -305,7 +312,7 @@
 
   <!-- Top clientes -->
   <div class="table-card">
-    <h3>Top 10 clientes por venda (12m)</h3>
+    <h3>Top 10 clientes por venda (<span class="rot-per">12m</span>)</h3>
     <div class="table-scroll">
       <table>
         <thead>
@@ -391,6 +398,16 @@ function _comFiltro(url) {
   if (!p) return url;
   return url + (url.includes('?') ? '&' : '?') + p;
 }
+// período escolhido (cards e listas). O gráfico de 12 meses e o YoY não usam: são tendência.
+function _comPeriodo(url) {
+  return _comFiltro(url + (url.includes('?') ? '&' : '?') + 'periodo=' + encodeURIComponent(Periodo.valor('dashboard')));
+}
+function rotularPeriodo() {
+  const r = Periodo.rotulo('dashboard');
+  document.getElementById('lbl_venda').textContent = `Venda Líquida (${r})`;
+  document.getElementById('lbl_lucro').textContent = `Lucro Total (${r})`;
+  document.querySelectorAll('.rot-per').forEach(el => el.textContent = r);
+}
 
 function renderChips() {
   const box = document.getElementById('chipsSup');
@@ -448,7 +465,9 @@ function setYoyBadge(id, v, info) {
 // fetchJSON vem do /static/fetch-resiliente.js (retry + backoff + timeout)
 
 async function loadKpis() {
-  const d = await fetchJSON(_comFiltro('/api/dashboard/kpis'));
+  const d = await fetchJSON(_comPeriodo('/api/dashboard/kpis'));
+  if (d.periodo) document.getElementById('periodoInfo').textContent =
+    `${d.periodo.de.split('-').reverse().join('/')} a ${d.periodo.ate.split('-').reverse().join('/')}`;
   const p = d.primarios || {};
   const s = d.secundarios || {};
   // Cards são do MÊS ATUAL → o % embaixo deles compara MÊS com MÊS (yoy_mes).
@@ -460,7 +479,7 @@ async function loadKpis() {
   setText('k_margem',   PCT2(p.margem));
   setText('k_clientes', s.clientes_positivados != null ? NUM.format(s.clientes_positivados) : '—');
   setText('k_ticket',   p.ticket_medio  != null ? BRL2.format(p.ticket_medio) : '—');
-  setText('k_mix',      s.total_mix     != null ? NUM.format(s.total_mix)     : '—');
+  setText('k_mix',      s.total_mix     != null ? Number(s.total_mix).toLocaleString('pt-BR', {maximumFractionDigits: 1}) : '—');
   setText('k_novos',    s.clientes_novos != null ? NUM.format(s.clientes_novos) : '—');
   setText('k_peso',     s.valor_medio_peso != null ? BRL2.format(s.valor_medio_peso) + '/kg' : '—');
   setYoyBadge('k_venda_yoy',    y.receita_liquida,     yInfo);
@@ -541,7 +560,7 @@ let _deptoRows = [];  // clientes do depto aberto no painel lateral (pra reorden
 let _deptoSort = { col: 'VendaCat', dir: 'desc' };  // ordenação ativa do painel (default: maior venda → menor)
 
 async function loadTopDeptos() {
-  const d = await fetchJSON(_comFiltro('/api/categorias'));
+  const d = await fetchJSON(_comPeriodo('/api/categorias'));
   const rows = (d.categorias || []).slice()
     .sort((a, b) => (b.venda || 0) - (a.venda || 0))   // Sollis: base sem custo → ranking por venda
     .slice(0, 10);
@@ -630,7 +649,7 @@ async function loadTopVendedores() {
   if (_role === 'vendedor') return;
   // tipovend vazio = todos os tipos (R/E/I). Supervisor vê a equipe inteira (ex: telemarketing
   // é tipo 'E'); o Top 10 vira ranking real por lucro, sem travar em representantes.
-  const d = await fetchJSON(_comFiltro('/api/vendedores?tipovend='));
+  const d = await fetchJSON(_comPeriodo('/api/vendedores?tipovend='));
   // Sollis: base sem custo → ranking por venda (o endpoint ordena por lucro, que aqui é a própria venda)
   const rows = (d.vendedores || []).slice().sort((a, b) => (b.venda_liq || 0) - (a.venda_liq || 0)).slice(0, 10);
   const tbody = document.getElementById('tbodyVendedores');
@@ -665,7 +684,7 @@ let _topRows = [];  // clientes do Top 10 (pra reordenar sem refazer fetch)
 let _topSort = { col: 'Venda12m', dir: 'desc' };  // ordenação ativa (Sollis: base sem custo → maior venda)
 
 async function loadTop() {
-  const d = await fetchJSON(_comFiltro('/api/dashboard/top-clientes?metrica=venda&limit=10'));
+  const d = await fetchJSON(_comPeriodo('/api/dashboard/top-clientes?metrica=venda&limit=10'));
   _topRows = d.rows || [];
   _topSort = { col: 'Venda12m', dir: 'desc' };   // recarga sempre volta pro padrão
   renderTop();
@@ -780,6 +799,12 @@ async function carregarTudo(retry) {
   }
 }
 
+Periodo.montar(document.getElementById('selPeriodo'), {
+  chave: 'dashboard', padrao: 'mes_atual',
+  opcoes: ['mes_atual', 'mes_anterior', '3m', '6m', 'ytd', '12m', 'ano_anterior', 'custom'],
+  aoMudar: () => { rotularPeriodo(); recarregarDados(); },
+});
+rotularPeriodo();
 carregarTudo();
 </script>
 </body>

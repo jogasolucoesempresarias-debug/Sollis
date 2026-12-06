@@ -271,7 +271,7 @@ function linhaCliente(c) {
 }
 function linhaPedido(p) {
   const cls = {a_faturar: 'ate', faturado: 'ok', parcial: 'neu', cancelado: 'urg'}[p.status] || 'neu';
-  return `<div class="linha" data-ped="${p.id}"><div class="t"><b>#${p.id} · ${esc(p.cliente_nome)}</b><small>${dataBR(p.criado_em)} · ${p.itens} ${p.itens === 1 ? 'item' : 'itens'} · ${brl(p.total)}${p.nf ? ' · NF ' + esc(p.nf) : ''}</small></div><span class="chip ${cls}">${esc(p.status_rotulo)}</span></div>`;
+  return `<div class="linha" data-ped="${p.id}"><div class="t"><b>#${p.id} · ${esc(p.cliente_nome)}</b><small>${dataBR(p.criado_em)} · ${p.itens} ${p.itens === 1 ? 'item' : 'itens'} · ${brl(p.total)}${p.nf ? ' · NF ' + esc(p.nf) : ''}</small></div><span class="chip ${p.autorizacao === 'pendente' ? 'urg' : cls}">${p.autorizacao === 'pendente' ? 'aguardando autorização' : esc(p.status_rotulo)}</span></div>`;
 }
 document.addEventListener('click', ev => {
   const l = ev.target.closest('[data-cli]'); if (l && !ev.target.closest('button')) { location.hash = '#/cliente/' + l.dataset.cli; return; }
@@ -411,18 +411,22 @@ async function telaPedido(arg) {
     // no ponto/atrasado primeiro (já vêm nessa ordem do servidor); quem parou não entra sozinho
     const sugest = sug.filter(s => !naPedido.has(s.codprod) && !s.parou && !s.pedido_app).slice(0, 8);
     let subtotal = 0, ipi = 0, desc = 0;
+    const abaixoLimite = [];
     const itensHtml = r.itens.map((it, i) => {
       const p = cat[it.codprod] || {descricao: 'Produto ' + it.codprod};
       const [ref, rotulo] = refItem(p, it.tipo_preco, ult[it.codprod]);
       const unit = it.preco_unit != null ? it.preco_unit : ref;
       const tot = (it.qtd || 0) * (unit || 0); subtotal += tot; ipi += tot * (p.ipi_pct || 0) / 100;
       const dpct = ref && unit && unit < ref ? (1 - unit / ref) * 100 : 0; if (dpct) desc += (ref - unit) * (it.qtd || 0);
+      const abaixo = p.limite && unit != null && unit < p.limite;   // limite de comissão da tabela
+      if (abaixo) abaixoLimite.push(p.descricao);
       return `<div class="item" data-i="${i}"><div class="nome"><b>${esc(p.descricao)}</b><button class="btn" style="padding:4px 10px" data-rm="${i}" aria-label="Remover">✕</button></div>
         <div class="info">${ref ? brl(ref) + ' · ' + rotulo : 'sem preço de referência — informe o preço'}${p.ipi_pct ? ' · IPI ' + num(p.ipi_pct, 2) + '%' : ''}${p.atacado && it.tipo_preco !== 'atacado' && S.cfg.atacado && S.cfg.atacado.qtd_min ? ' · atacado a partir de ' + num(S.cfg.atacado.qtd_min) + ' ' + esc(S.cfg.atacado.unidade || '') : (p.regra_atacado && it.tipo_preco !== 'atacado' ? ' · atacado: ' + esc(p.regra_atacado) : '')}</div>
         <div class="ctl"><div class="step"><button data-menos="${i}">−</button><input inputmode="decimal" data-qtd="${i}" value="${it.qtd != null ? String(it.qtd).replace('.', ',') : ''}"><button data-mais="${i}">+</button></div><span style="color:var(--mut);font-size:13px">${esc(p.unidade || '')}</span>
         <div class="preco">R$<input inputmode="decimal" data-preco="${i}" placeholder="${ref ? String(ref.toFixed(2)).replace('.', ',') : '0,00'}" value="${it.preco_unit != null ? String(it.preco_unit).replace('.', ',') : ''}"></div>
         ${dpct ? `<span class="desc">−${num(dpct, 1)}%</span>` : ''}</div>
         ${p.atacado ? `<div class="ctl tipo"><button class="${it.tipo_preco !== 'atacado' ? 'on' : ''}" data-tipo="${i}:varejo">Varejo</button><button class="${it.tipo_preco === 'atacado' ? 'on' : ''}" data-tipo="${i}:atacado">Atacado${S.cfg.atacado && S.cfg.atacado.desconto_pct ? ' −' + num(S.cfg.atacado.desconto_pct, 1) + '%' : ''}</button></div>` : ''}
+        ${abaixo ? `<div class="info" style="color:var(--erro);font-weight:600">Abaixo do limite de comissão (${brl(p.limite)}): precisa de autorização</div>` : ''}
         <div class="info" style="text-align:right">${brl(tot)}</div></div>`;
     }).join('');
     // desconto da CONDIÇÃO escolhida (cadastro comercial do admin); sem a lista (config antiga): regra do "à vista"
@@ -449,6 +453,7 @@ async function telaPedido(arg) {
         <div class="tot g"><span>Total</span><span>${brl(total)}</span></div></div>
       ${acimaMax ? `<div class="aviso erro">Desconto de ${num(pctTabela, 1)}% sobre a tabela — acima do limite de ${num(S.cfg.desconto_max_pct, 1)}%. O pedido chega marcado para o escritório conferir.</div>` : ''}
       ${abaixoMin ? `<div class="aviso erro">Pedido mínimo: ${brl(S.cfg.pedido_minimo)}.</div>` : ''}
+      ${abaixoLimite.length ? `<div class="aviso erro">Preço abaixo do limite de comissão (${esc(abaixoLimite.join(', '))}): o pedido só é faturado depois da autorização da diretoria, e a comissão desses itens é reduzida.</div>` : ''}
       <button class="btn full" id="descartar" style="margin:6px 0 90px;color:var(--erro)">${r.edicao ? 'Descartar alteração' : 'Descartar pedido'}</button>
       <div class="rodape-pedido"><div class="v"><b>${brl(total)}</b><small>${r.itens.length} ${r.itens.length === 1 ? 'item' : 'itens'} · rascunho salvo</small></div><button class="btn pri" id="enviar" ${r.itens.length && !abaixoMin ? '' : 'disabled'}>${r.edicao ? 'Salvar alteração' : 'Enviar'}</button></div>`);
     liga();
@@ -493,6 +498,9 @@ async function telaPedido(arg) {
   async function enviar() {
     const ruins = r.itens.filter(i => !(i.qtd > 0));
     if (ruins.length) return alert('Há item sem quantidade.');
+    const abaixo = r.itens.filter(i => { const p = cat[i.codprod] || {}; const [ref] = refItem(p, i.tipo_preco, ult[i.codprod]);
+      const u = i.preco_unit != null ? i.preco_unit : ref; return p.limite && u != null && u < p.limite; });
+    if (abaixo.length && !confirm('Há preço abaixo do limite de comissão. O pedido vai para autorização da diretoria antes do faturamento e a comissão desses itens é reduzida. Enviar assim mesmo?')) return;
     const corpo = {uuid: r.uuid, empresa: r.empresa, codcli: r.codcli || null, cliente_novo: r.cliente_novo || null, prazo: r.prazo, observacao: r.observacao,
       itens: r.itens.map(i => ({codprod: i.codprod, qtd: i.qtd, tipo_preco: i.tipo_preco, preco_unit: i.preco_unit}))};
     $('#enviar').disabled = true; $('#enviar').textContent = 'Enviando…';
@@ -658,7 +666,8 @@ async function telaPedidoVer(id) {
     complemento: 'Restante faturado', cancelado: 'Cancelado pelo faturamento', cancelado_vendedor: 'Cancelado por você', nf: 'Nota registrada',
     em_faturamento: 'Faturamento emitindo a nota', devolvido_fila: 'Voltou para a fila', faturamento_cancelado: 'Nota cancelada — pedido voltou para a fila',
     reativado: 'Pedido reativado', editado: 'Pedido alterado', alteracao_solicitada: 'Você pediu alteração', alteracao_resolvida: 'Alteração resolvida pelo faturamento',
-    cliente_vinculado: 'Cliente cadastrado no ERP'};
+    cliente_vinculado: 'Cliente cadastrado no ERP',
+    autorizacao_pedida: 'Preço abaixo do limite: aguardando autorização da diretoria', preco_autorizado: 'Preço autorizado pela diretoria'};
   const det = e => { const d = e.detalhe || {}; return e.evento === 'faturado' || e.evento === 'faturado_parcial' || e.evento === 'complemento' ? (d.nf ? ' · NF ' + esc(d.nf) : '')
     : e.evento === 'faturamento_cancelado' ? ' · ' + esc(d.motivo || '') : e.evento.startsWith('cancelado') ? ' · ' + esc(d.motivo || '')
     : e.evento === 'alteracao_solicitada' ? ': ' + esc(d.mensagem || '') : e.evento === 'alteracao_resolvida' && d.resposta ? ': ' + esc(d.resposta)
@@ -676,6 +685,7 @@ async function telaPedidoVer(id) {
     <div class="secao">Itens</div><div class="card">${p.itens.map(i => `<div class="linha" style="cursor:default"><div class="t"><b>${esc(i.descricao)}</b><small>${num(i.qtd)} ${esc(i.unidade || '')} × ${brl(i.preco_unit)}${i.preco_ref && i.preco_unit < i.preco_ref ? ' <span class="desc">−' + num((1 - i.preco_unit / i.preco_ref) * 100, 1) + '%</span>' : ''}</small></div><b>${brl(i.total)}</b></div>`).join('')}
       <div class="tot" style="margin-top:8px"><span>Itens</span><span>${brl(p.subtotal)}</span></div>${p.desconto_avista ? `<div class="tot"><span>Desconto à vista</span><span>− ${brl(p.desconto_avista)}</span></div>` : ''}${p.ipi ? `<div class="tot"><span>IPI</span><span>${brl(p.ipi)}</span></div>` : ''}<div class="tot g"><span>Total</span><span>${brl(p.total)}</span></div></div>
     ${p.observacao ? `<div class="card"><small style="color:var(--mut)">Observação</small><div>${esc(p.observacao)}</div></div>` : ''}
+    ${p.autorizacao === 'pendente' ? '<div class="aviso erro">Preço abaixo do limite de comissão: o faturamento só sai depois da autorização da diretoria.</div>' : ''}
     ${acoes}
     <div class="secao">Andamento</div><div class="card tl">${p.eventos.map(e => `<div><b>${esc(ev[e.evento] || e.evento)}</b>${det(e)}<br><small>${new Date(e.quando).toLocaleString('pt-BR')}${e.usuario_nome ? ' · ' + esc(e.usuario_nome) : ''}</small></div>`).join('')}</div>
     <button class="btn pri full" id="pdf">Compartilhar PDF do pedido</button>

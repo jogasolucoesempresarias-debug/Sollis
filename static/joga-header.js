@@ -469,8 +469,26 @@
   function ocultarSupervisor() {
     document.documentElement.classList.add('um-supervisor');
     const reCol = /^(time \(supervisor\)|supervisor|time)$/i, reRot = /supervisor/i;
+    // Coluna de time: recalculada a cada varredura PELO CABEÇALHO ATUAL. A versão anterior marcava a
+    // tabela uma vez: no Gerencial a mesma coluna nasce "Time" e vira "RCA" no drill, e o nome dos
+    // vendedores ficava escondido para sempre (03/12/2026).
+    const colunasTime = () => document.querySelectorAll('table').forEach(t => {
+      const head = t.tHead && t.tHead.rows[t.tHead.rows.length - 1];
+      if (!head) return;
+      const idx = new Set();
+      [...head.cells].forEach((th, i) => { if (reCol.test(th.textContent.trim())) idx.add(i); });
+      const antes = t.dataset.umSupCols || '';
+      const agora = [...idx].join(',');
+      if (antes === agora && !agora) return;
+      for (const row of t.rows) [...row.cells].forEach((cel, i) => {
+        if (idx.has(i)) cel.style.display = 'none';
+        else if (cel.dataset.umSupEscondida) cel.style.display = '';
+        if (idx.has(i)) cel.dataset.umSupEscondida = '1'; else delete cel.dataset.umSupEscondida;
+      });
+      t.dataset.umSupCols = agora;
+    });
     const varrer = () => {
-      ocultarColunas(document, reCol);
+      colunasTime();
       document.querySelectorAll('label').forEach(l => {
         if (l.dataset.umSup || !reRot.test(l.textContent)) return;
         // cadastro de usuário (admin) e formulários: o campo de time continua (é ele que dá o acesso do supervisor)

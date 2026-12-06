@@ -132,7 +132,7 @@ async function carregar() {
   const corpo = document.getElementById('corpo');
   try {
     const j = await api('/api/faturamento/fila?status=' + estado.status);
-    estado.podeOperar = j.pode_operar;
+    estado.podeOperar = j.pode_operar; estado.podeAutorizar = !!j.pode_autorizar;
     kpis(j.resumo);
     const a = j.athenas;
     document.getElementById('aviso-athenas').innerHTML = a && a.dados_ate
@@ -148,6 +148,8 @@ async function carregar() {
       const novo = (p.codcli ? '' : ' <span class="badge b-novo">cliente novo</span>')
         + (p.status === 'em_faturamento' ? ' <span class="badge b-parcial">em faturamento</span>' : '')
         + (p.solicitacao ? ' <span class="badge b-canc" title="' + esc(p.solicitacao) + '">alteração pedida</span>' : '')
+        + (p.autorizacao === 'pendente' ? ' <span class="badge b-canc" title="Preço abaixo do limite de comissão: precisa da autorização de um administrador antes de faturar">aguardando autorização</span>' : '')
+        + (p.autorizacao === 'autorizada' ? ' <span class="badge b-ok" title="Preço abaixo do limite autorizado por um administrador">preço autorizado</span>' : '')
         + (p.desconto_acima_max ? ` <span class="badge b-canc" title="Desconto sobre a tabela acima do limite das condições comerciais">desconto ${String(p.desconto_pct).replace('.', ',')}%</span>` : '');
       let extra = '';
       if (estado.status === 'a_faturar') {
@@ -215,7 +217,9 @@ function desenhar() {
       faturamento_cancelado: 'Faturamento cancelado · NF ' + (d.nf_cancelada || '') + ' · ' + (d.motivo || ''),
       reativado: 'Pedido reativado', editado: 'Pedido alterado pelo vendedor · total ' + brl(d.total_antes) + ' → ' + brl(d.total),
       alteracao_solicitada: 'Vendedor pediu alteração: ' + (d.mensagem || ''), alteracao_resolvida: 'Alteração resolvida' + (d.resposta ? ': ' + d.resposta : ''),
-      reaberto: 'Reaberto (estava ' + (ROT[d.estava] || d.estava) + ')', cliente_vinculado: 'Cliente vinculado: ' + (d.cliente || '')}[ev.evento] || ev.evento;
+      reaberto: 'Reaberto (estava ' + (ROT[d.estava] || d.estava) + ')', cliente_vinculado: 'Cliente vinculado: ' + (d.cliente || ''),
+      autorizacao_pedida: 'Preço abaixo do limite de comissão: ' + (d.itens || []).map(i => i.descricao + ' ' + brl(i.preco_unit) + ' (limite ' + brl(i.limite) + ')').join(', '),
+      preco_autorizado: 'Preço autorizado' + (d.obs ? ': ' + d.obs : '')}[ev.evento] || ev.evento;
     return `<div class="ev"><span class="dim">${hora(ev.quando)}</span> · ${esc(txt)}${ev.usuario_nome ? ' <span class="dim">— ' + esc(ev.usuario_nome) + '</span>' : ''}</div>`;
   }).join('');
   document.getElementById('gaveta').innerHTML = `
@@ -248,6 +252,16 @@ function desenhar() {
       ${op ? `<div class="dim" style="margin:6px 0">Para mudar um pedido faturado: cancele o faturamento (abaixo), o vendedor ajusta e você fatura de novo.</div>
         <div class="linha"><input type="text" id="resposta" placeholder="Resposta ao vendedor (opcional)" style="flex:1">
         <button class="btn" onclick="resolver()">Marcar como resolvida</button></div>` : ''}</div>` : ''}
+    ${p.autorizacao === 'pendente' ? `<div class="bloco" style="border-color:#fbbf24;background:rgba(251,191,36,.08)">
+      <h4>Preço abaixo do limite de comissão</h4>
+      <div>${esc(((p.eventos || []).filter(e => e.evento === 'autorizacao_pedida').pop() || {detalhe: {}}).detalhe.itens
+        ? ((p.eventos || []).filter(e => e.evento === 'autorizacao_pedida').pop().detalhe.itens || []).map(i => i.descricao + ' a ' + brl(i.preco_unit) + ' (limite ' + brl(i.limite) + ')').join(' · ')
+        : 'Há item abaixo do limite.')}</div>
+      <div class="dim" style="margin:6px 0">Só vende com autorização da diretoria (a comissão do vendedor é reduzida). Enquanto não for autorizado, o pedido não pode ser faturado.</div>
+      ${estado.podeAutorizar ? `<div class="linha"><input type="text" id="obsAut" placeholder="Observação (opcional)" style="flex:1">
+        <button class="btn pri" onclick="autorizar()">Autorizar preço</button></div>`
+        : '<div class="dim">Aguardando um administrador autorizar.</div>'}
+      <div class="erro" id="erroAut"></div></div>` : ''}
     ${aberto && op ? `<div class="bloco"><h4>Registrar a nota</h4>
       ${sug ? `<div style="margin-bottom:8px">Notas do ERP para este cliente: ${sug}</div>` : ''}
       ${p.status === 'a_faturar'
@@ -355,6 +369,10 @@ function cancelar() {
   acao(`/api/faturamento/pedidos/${estado.ped.id}/cancelar`, {motivo: m});
 }
 function iniciar() { acao(`/api/faturamento/pedidos/${estado.ped.id}/iniciar`); }
+function autorizar() {
+  if (!confirm('Autorizar o preço abaixo do limite de comissão do pedido #' + estado.ped.id + '?')) return;
+  acao(`/api/faturamento/pedidos/${estado.ped.id}/autorizar`, {obs: (document.getElementById('obsAut') || {}).value || ''});
+}
 function devolver() { acao(`/api/faturamento/pedidos/${estado.ped.id}/devolver`); }
 function cancelarFaturamento() {
   const m = document.getElementById('motivoNf').value;

@@ -270,6 +270,11 @@ function filtrarAbaixo() {
 }
 
 function render() {
+  // Um time só: o nível "Times" teria uma linha (o próprio time) — abre direto nos vendedores dele
+  if (_scope.level === 'empresa' && _data && (_data.times || []).length === 1) {
+    const t = _data.times[0];
+    _scope = { level: 'time', id: t.id, nome: t.nome };
+  }
   const bl = document.getElementById('btnLimpeza');
   if (bl) bl.classList.toggle('hidden', _scope.level === 'empresa');
   renderBreadcrumb();

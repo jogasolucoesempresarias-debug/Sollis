@@ -224,3 +224,38 @@ def test_pdf_pedido_sem_marca_e_com_marca(tmp_path, monkeypatch):
                                                               'cnpj': '11222333000181', 'logo': 'nao_existe.png'}}))
     assert pdf_pedido.empresas()[2]['razao_social'] == 'TESTE LTDA'
     assert pdf_pedido.gerar(ped, 2, 'Empresa 2')[:5] == b'%PDF-'
+
+
+# ── limite de comissão (preço mínimo da tabela) ──
+
+def test_abaixo_do_limite_trava_ate_autorizar(pedido_teste):
+    c, pid = pedido_teste
+    tabela = {1: {'limite': 6}, 2: {'limite': None}}
+    abaixo = ped_mod.abaixo_do_limite([{'codprod': 1, 'descricao': 'Produto A', 'preco_unit': 5},
+                                       {'codprod': 2, 'descricao': 'Produto B', 'preco_unit': 25}], tabela)
+    assert abaixo == [{'descricao': 'Produto A', 'preco_unit': 5.0, 'limite': 6.0}]
+    with c.cursor() as cur:
+        cur.execute("UPDATE pedido SET autorizacao = 'pendente' WHERE id = %s", (pid,))
+    c.commit()
+    with pytest.raises(ValueError, match='autorização'):
+        ped_mod.iniciar_faturamento(c, pid, USUARIO)
+    c.rollback()
+    with pytest.raises(ValueError, match='autorização'):
+        ped_mod.faturar(c, pid, '1', USUARIO)
+    c.rollback()
+    ped_mod.autorizar(c, pid, USUARIO, 'ok do diretor')
+    assert ped_mod.obter(c, pid)['autorizacao'] == 'autorizada'
+    assert ped_mod.faturar(c, pid, '13350', USUARIO) == 'faturado'
+    assert [e['evento'] for e in ped_mod.obter(c, pid)['eventos']][-2:] == ['preco_autorizado', 'faturado']
+
+
+def test_so_admin_autoriza_preco(client, usuario_supervisor, usuario_admin, pedido_teste):
+    c, pid = pedido_teste
+    with c.cursor() as cur:
+        cur.execute("UPDATE pedido SET autorizacao = 'pendente' WHERE id = %s", (pid,))
+    c.commit()
+    login_as(client, usuario_supervisor['email'], usuario_supervisor['senha'])
+    assert client.post(f'/api/faturamento/pedidos/{pid}/autorizar', json={}).status_code == 403
+    client.get('/logout')
+    login_as(client, usuario_admin['email'], usuario_admin['senha'])
+    assert client.post(f'/api/faturamento/pedidos/{pid}/autorizar', json={}).status_code == 200

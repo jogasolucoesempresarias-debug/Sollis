@@ -23,6 +23,9 @@ ROTULO_STATUS = {'a_faturar': 'A faturar', 'em_faturamento': 'Em faturamento', '
 #   parcial         faturamento fatura o restante (nova NF) ou cancela o faturamento
 #   faturado        faturamento cancela o faturamento (NF cancelada) → volta para A faturar
 #   cancelado       faturamento reativa
+# Autorização de preço: item abaixo do LIMITE DE COMISSÃO da tabela (última coluna da tabela da Sollis) só
+# vende com autorização da diretoria. O pedido entra com autorizacao='pendente' e ninguém inicia nem fatura
+# até um administrador autorizar (fica no histórico). Editar recalcula: se ainda estiver abaixo, pede de novo.
 ABERTOS = ('a_faturar', 'em_faturamento')
 
 DDL = """
@@ -94,6 +97,8 @@ CREATE TABLE IF NOT EXISTS pedido_evento (
 );
 CREATE INDEX IF NOT EXISTS ix_pedido_evento_pedido ON pedido_evento (pedido_id, quando);
 ALTER TABLE pedido ADD COLUMN IF NOT EXISTS solicitacao TEXT;   -- pedido de alteração do vendedor em aberto
+-- preço abaixo do limite de comissão da tabela: NULL · 'pendente' (trava o faturamento) · 'autorizada'
+ALTER TABLE pedido ADD COLUMN IF NOT EXISTS autorizacao TEXT;
 """
 
 
@@ -181,6 +186,7 @@ def catalogo(aconn, tabela):
         p.update(varejo=float(t['varejo']) if t.get('varejo') else None,
                  atacado=float(t['atacado']) if t.get('atacado') else None,
                  ipi_pct=float(t.get('ipi_pct') or 0), regra_atacado=t.get('regra_atacado'),
+                 limite=float(t['limite']) if t.get('limite') else None,   # limite de comissão (preço mínimo)
                  grupo_tabela=t.get('grupo'), na_tabela=True)
     for p in prods.values():
         p.setdefault('na_tabela', False)
@@ -207,6 +213,29 @@ def situacao_produto(dias, ritmo):
     if razao < 3:
         return 'atrasado'
     return 'parou'
+
+
+# Radar de produtos: o cliente ainda compra AQUELE produto? Mesma régua do app (dias ÷ ritmo do cliente):
+# comprando até 2× o ritmo (no prazo + no ponto), atrasado de 2× a 3×, parou a partir de 3×. Sem ritmo
+# (menos de 3 reposições no ano), a janela do Radar faz o papel do ciclo: comprando até 1 janela,
+# atrasado até 2, parou depois. Antes eram janelas fixas (parou ≥ 60 d, perdido ≥ 120 d) sem olhar o
+# ciclo de ninguém — clientes com 92 e 105 dias caíam em "parou" e com 169 em "perdido".
+RADAR_SITUACOES = ('ativo', 'atrasado', 'parou')
+
+
+def situacao_radar(datas, hoje, janela=60):
+    """(situação, dias sem comprar, ritmo) do cliente para um produto. `datas` = dias em que comprou."""
+    datas = [d for d in (datas or []) if d]
+    if not datas:
+        return 'parou', None, None
+    dias = max(0, (hoje - max(datas)).days)
+    ritmo = ritmo_produto(datas, hoje)
+    if ritmo:   # mesmos cortes de situacao_produto: razão < 2 ativo · < 3 atrasado · ≥ 3 parou
+        razao = dias / ritmo
+        return ('ativo' if razao < 2 else 'atrasado' if razao < 3 else 'parou'), dias, ritmo
+    if dias <= janela:
+        return 'ativo', dias, None
+    return ('atrasado' if dias <= 2 * janela else 'parou'), dias, None
 
 
 def ritmo_produto(datas, hoje):
@@ -286,10 +315,21 @@ def garantir_tabelas(conn):
 
 def tabela_precos(conn):
     with conn.cursor() as cur:
-        cur.execute("SELECT codprod, descricao, grupo, varejo, atacado, ipi_pct, regra_atacado "
+        cur.execute("SELECT codprod, descricao, grupo, varejo, atacado, ipi_pct, regra_atacado, col_extra AS limite "
                     "FROM preco_tabela WHERE ativo")
         cols = [c[0] for c in cur.description]
         return {r[0]: dict(zip(cols, r)) for r in cur.fetchall()}
+
+
+def abaixo_do_limite(itens, tabela):
+    """Itens com preço abaixo do limite de comissão da tabela: [{descricao, preco_unit, limite}]."""
+    out = []
+    for it in itens:
+        lim = (tabela.get(it.get('codprod')) or {}).get('limite')
+        pu = it.get('preco_unit') if it.get('preco_unit') is not None else it.get('preco_ref')
+        if lim and pu is not None and _d(pu) < _d(lim):
+            out.append({'descricao': it.get('descricao'), 'preco_unit': float(_d(pu)), 'limite': float(_d(lim))})
+    return out
 
 
 def gravar(conn, cab, itens, totais, usuario):
@@ -302,13 +342,14 @@ def gravar(conn, cab, itens, totais, usuario):
             return r[0], False
         cur.execute("""INSERT INTO pedido (uuid, empresa, codcli, cliente_nome, cliente_novo, codusur,
                        vendedor_nome, usuario_id, prazo, a_vista, observacao, subtotal, desconto_avista,
-                       ipi, total, desconto_tabela)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                       ipi, total, desconto_tabela, autorizacao)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                     (u, cab['empresa'], cab.get('codcli'), cab['cliente_nome'],
                      json.dumps(cab['cliente_novo'], ensure_ascii=False) if cab.get('cliente_novo') else None,
                      cab.get('codusur'), cab.get('vendedor_nome'), usuario.get('id'), cab.get('prazo'),
                      bool(cab.get('a_vista')), cab.get('observacao'), totais['subtotal'],
-                     totais['desconto_avista'], totais['ipi'], totais['total'], totais['desconto_tabela']))
+                     totais['desconto_avista'], totais['ipi'], totais['total'], totais['desconto_tabela'],
+                     'pendente' if cab.get('abaixo_limite') else None))
         pid = cur.fetchone()[0]
         cur.executemany("""INSERT INTO pedido_item (pedido_id, ordem, codprod, descricao, unidade, qtd,
                            tipo_preco, preco_ref, preco_unit, ipi_pct, total)
@@ -319,6 +360,8 @@ def gravar(conn, cab, itens, totais, usuario):
         cur.execute("INSERT INTO pedido_evento (pedido_id, usuario_id, usuario_nome, evento, detalhe) "
                     "VALUES (%s,%s,%s,'enviado',%s)",
                     (pid, usuario.get('id'), usuario.get('nome'), json.dumps({'total': str(totais['total'])})))
+        if cab.get('abaixo_limite'):
+            _evento(cur, pid, usuario, 'autorizacao_pedida', {'itens': cab['abaixo_limite']})
     conn.commit()
     return pid, True
 
@@ -342,7 +385,7 @@ def listar(conn, codusur=None, status=None, codcli=None, limite=200):
     if codcli is not None:
         where.append("codcli = %s"); args.append(codcli)
     sql = ("SELECT id, empresa, codcli, cliente_nome, codusur, vendedor_nome, prazo, a_vista, subtotal, total, "
-           "desconto_tabela, status, nf, solicitacao, criado_em, faturado_em, "
+           "desconto_tabela, status, nf, solicitacao, autorizacao, criado_em, faturado_em, "
            "(SELECT count(*) FROM pedido_item i WHERE i.pedido_id = pedido.id) AS itens FROM pedido"
            + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY criado_em DESC LIMIT %s")
     with conn.cursor() as cur:
@@ -394,6 +437,26 @@ def _travar(cur, pid, permitidos, acao, versao=None):
     return r[0], r[1]
 
 
+def _exigir_autorizacao(cur, pid, acao):
+    cur.execute("SELECT autorizacao FROM pedido WHERE id = %s", (pid,))
+    r = cur.fetchone()
+    if r and r[0] == 'pendente':
+        raise ValueError(f"Não dá para {acao}: há preço abaixo do limite de comissão e falta a autorização "
+                         "de um administrador")
+
+
+def autorizar(conn, pid, usuario, obs=None):
+    """Administrador autoriza o preço abaixo do limite: o pedido segue para o faturamento."""
+    with conn.cursor() as cur:
+        _travar(cur, pid, ABERTOS, 'autorizar')
+        cur.execute("SELECT autorizacao FROM pedido WHERE id = %s", (pid,))
+        if cur.fetchone()[0] != 'pendente':
+            raise ValueError('Este pedido não está aguardando autorização')
+        cur.execute("UPDATE pedido SET autorizacao = 'autorizada', atualizado_em = NOW() WHERE id = %s", (pid,))
+        _evento(cur, pid, usuario, 'preco_autorizado', {'obs': (obs or '').strip()[:300] or None})
+    conn.commit()
+
+
 def faturar(conn, pid, nf, usuario, qtds=None, versao=None):
     """Registra a nota. Em aberto: `qtds` = {item_id: qtd faturada} (sem ele = tudo). Parcial: é o
     complemento — `qtds` = quantidade desta NOVA nota (sem ele = o que falta); a NF se soma às anteriores.
@@ -401,6 +464,7 @@ def faturar(conn, pid, nf, usuario, qtds=None, versao=None):
     nf = _nf_limpa(nf)
     with conn.cursor() as cur:
         st, nf_antes = _travar(cur, pid, ABERTOS + ('parcial',), 'faturar', versao)
+        _exigir_autorizacao(cur, pid, 'faturar')
         complemento = st == 'parcial'
         cur.execute("SELECT id, qtd, coalesce(qtd_faturada, 0) FROM pedido_item WHERE pedido_id = %s ORDER BY ordem", (pid,))
         itens = cur.fetchall()
@@ -434,6 +498,7 @@ def iniciar_faturamento(conn, pid, usuario, versao=None):
     """O faturamento pegou o pedido para emitir a nota: o vendedor não edita mais (só pede alteração)."""
     with conn.cursor() as cur:
         _travar(cur, pid, ('a_faturar',), 'iniciar o faturamento', versao)
+        _exigir_autorizacao(cur, pid, 'iniciar o faturamento')
         cur.execute("UPDATE pedido SET status = 'em_faturamento', atualizado_em = NOW() WHERE id = %s", (pid,))
         _evento(cur, pid, usuario, 'em_faturamento', {})
     conn.commit()
@@ -504,9 +569,11 @@ def editar(conn, pid, cab, itens, totais, usuario):
                     (pid, pid))
         tot_antes, prazo_antes, n_antes = cur.fetchone()
         cur.execute("""UPDATE pedido SET empresa = %s, prazo = %s, a_vista = %s, observacao = %s, subtotal = %s,
-                       desconto_avista = %s, ipi = %s, total = %s, desconto_tabela = %s, atualizado_em = NOW() WHERE id = %s""",
+                       desconto_avista = %s, ipi = %s, total = %s, desconto_tabela = %s, autorizacao = %s,
+                       atualizado_em = NOW() WHERE id = %s""",
                     (cab['empresa'], cab.get('prazo'), bool(cab.get('a_vista')), cab.get('observacao'), totais['subtotal'],
-                     totais['desconto_avista'], totais['ipi'], totais['total'], totais['desconto_tabela'], pid))
+                     totais['desconto_avista'], totais['ipi'], totais['total'], totais['desconto_tabela'],
+                     'pendente' if cab.get('abaixo_limite') else None, pid))
         cur.execute("DELETE FROM pedido_item WHERE pedido_id = %s", (pid,))
         cur.executemany("""INSERT INTO pedido_item (pedido_id, ordem, codprod, descricao, unidade, qtd, tipo_preco, preco_ref,
                            preco_unit, ipi_pct, total) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
@@ -515,6 +582,8 @@ def editar(conn, pid, cab, itens, totais, usuario):
         _evento(cur, pid, usuario, 'editado', {'total_antes': str(tot_antes), 'total': str(totais['total']),
                                                'itens_antes': n_antes, 'itens': len(itens),
                                                'prazo_antes': prazo_antes, 'prazo': cab.get('prazo')})
+        if cab.get('abaixo_limite'):   # mudou o pedido: a autorização anterior não vale para os preços novos
+            _evento(cur, pid, usuario, 'autorizacao_pedida', {'itens': cab['abaixo_limite']})
     conn.commit()
 
 
