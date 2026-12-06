@@ -11,6 +11,7 @@ caminho DAX, pra reusar rfm.py/cohort.py/estoque.core sem alteração.
 """
 import os
 import calendar
+import threading
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -44,27 +45,45 @@ def _conectar(**extra):
 # (produtos, vendedores, calendário, athenas_*) continua vindo do public.
 EMPRESA_ATUAL = lambda: None  # noqa: E731
 _VIEWS_PRONTAS = set()
+_VIEWS_LOCK = threading.Lock()
 _TABELAS_VENDA = ("faturamento_vendas", "faturamento_devolucao", "faturamento_devolucao_avulsa")
 
 
 def garantir_views_empresa(emp):
-    """(Re)cria o schema empresa_<emp> com as views. Uma vez por processo (pega coluna nova da carga)."""
+    """(Re)cria o schema empresa_<emp> com as views. Uma vez por processo (pega coluna nova da carga).
+
+    Serializado: logo depois de o app subir, várias requisições com o filtro de empresa chegam juntas e
+    todas tentavam criar o schema ao mesmo tempo — o `IF NOT EXISTS` do Postgres não protege dessa
+    corrida e uma delas caía com UniqueViolation (erro 500 em produção, 06/12/2026). O lock do processo
+    segura as threads; o advisory lock do banco segura outro processo (carga, 2º worker) fazendo o mesmo."""
     emp = str(int(emp))
     if emp in _VIEWS_PRONTAS:
         return
-    sch = f"empresa_{emp}"
-    with _conectar() as c, c.cursor() as cur:
-        cur.execute(f"CREATE SCHEMA IF NOT EXISTS {sch}")
-        for t in _TABELAS_VENDA + ("pcclient",):
-            cur.execute(f"DROP VIEW IF EXISTS {sch}.{t}")
-        for t in _TABELAS_VENDA:
-            cur.execute(f"CREATE VIEW {sch}.{t} AS SELECT * FROM public.{t} WHERE trim(codfilial::text) = %s", (emp,))
-        # cliente da empresa = comprou dela; cliente sem compra nenhuma (novo) aparece nas duas
-        cur.execute(f"""CREATE VIEW {sch}.pcclient AS SELECT p.* FROM public.pcclient p
-                        WHERE EXISTS (SELECT 1 FROM public.faturamento_vendas f
-                                      WHERE f.codcli = p.codcli AND trim(f.codfilial::text) = %s)
-                           OR NOT EXISTS (SELECT 1 FROM public.faturamento_vendas f WHERE f.codcli = p.codcli)""", (emp,))
-    _VIEWS_PRONTAS.add(emp)
+    with _VIEWS_LOCK:
+        if emp in _VIEWS_PRONTAS:          # outra thread terminou enquanto esta esperava
+            return
+        sch = f"empresa_{emp}"
+        c = _conectar()
+        try:
+            with c.cursor() as cur:
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext('joga:views_empresa'))")
+                cur.execute(f"CREATE SCHEMA IF NOT EXISTS {sch}")
+                for t in _TABELAS_VENDA + ("pcclient",):
+                    cur.execute(f"DROP VIEW IF EXISTS {sch}.{t}")
+                for t in _TABELAS_VENDA:
+                    cur.execute(f"CREATE VIEW {sch}.{t} AS SELECT * FROM public.{t} WHERE trim(codfilial::text) = %s", (emp,))
+                # cliente da empresa = comprou dela; cliente sem compra nenhuma (novo) aparece nas duas
+                cur.execute(f"""CREATE VIEW {sch}.pcclient AS SELECT p.* FROM public.pcclient p
+                                WHERE EXISTS (SELECT 1 FROM public.faturamento_vendas f
+                                              WHERE f.codcli = p.codcli AND trim(f.codfilial::text) = %s)
+                                   OR NOT EXISTS (SELECT 1 FROM public.faturamento_vendas f WHERE f.codcli = p.codcli)""", (emp,))
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+        finally:
+            c.close()
+        _VIEWS_PRONTAS.add(emp)
 
 
 def analytics_conn():
