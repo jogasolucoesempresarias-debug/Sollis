@@ -41,6 +41,7 @@
       { href: '/tendencias', rotulo: 'Tendências', ic: '📈' },
       { href: '/gerencial', rotulo: 'Gerencial', ic: '🧭' },
       { href: '/recuperacao', rotulo: 'Recuperação', ic: '♻️' },
+      { href: '/tratativas', rotulo: 'Tratativas', ic: '📝' },
       { href: '/evolucao', rotulo: 'Evolução', ic: '📅' },
     ] },
     { nome: 'Operação', itens: [

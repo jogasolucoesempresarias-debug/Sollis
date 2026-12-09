@@ -1232,4 +1232,16 @@ def abc_produto_detalhe(codprod, rbac, supervisores=None, vendedor=None, periodo
             FROM faturamento_vendas WHERE {f} GROUP BY codusur HAVING {VB} > 0""", (d0p,))
         vendedores = [{"CODUSUR": cu, "Venda": float(v), "Qt": float(q)}
                       for cu, v, q in cur.fetchall() if cu is not None]
-    return {"serie": serie, "vendedores": vendedores}
+        # top 10 clientes do item na janela (Sollis 09/12/2026) + quantos compraram ao todo
+        cur.execute(f"""WITH x AS (SELECT codcli, {VB} v, coalesce(sum(qt) FILTER (WHERE codoper='S'),0) q,
+                                     max(dtsaida) FILTER (WHERE codoper='S') ult
+                                FROM faturamento_vendas WHERE {f} AND codcli IS NOT NULL GROUP BY codcli HAVING {VB} > 0)
+            SELECT x.codcli, coalesce(nullif(trim(p.cliente), ''), 'Cliente ' || x.codcli), x.v, x.q, x.ult, count(*) OVER ()
+              FROM x LEFT JOIN pcclient p ON p.codcli = x.codcli
+             ORDER BY x.v DESC, x.codcli LIMIT 10""", (d0p,))
+        clientes, n_cli = [], 0
+        for cc, nome, v, q, ult, n in cur.fetchall():
+            n_cli = int(n)
+            clientes.append({"CODCLI": int(cc), "Cliente": nome, "Venda": float(v), "Qt": float(q),
+                             "Ultima": ult.isoformat() if ult else None})
+    return {"serie": serie, "vendedores": vendedores, "clientes": clientes, "n_clientes": n_cli}

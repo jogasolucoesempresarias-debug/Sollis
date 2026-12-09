@@ -172,7 +172,8 @@
         <button class="btn-sm" onclick="fecharEditor()">Fechar</button>
       </div>
     </div>
-    <div class="filtros" style="margin-bottom:10px">
+    <div class="filtros" style="margin-bottom:6px">
+      <div><label>Empresa</label><div class="tabs" id="edEmps" style="margin:0"></div></div>
       <div><label>Sugestão pelo histórico</label><select id="edMetodo" style="min-width:200px">
         <option value="media_3m">Média dos 3 meses anteriores</option>
         <option value="ano_anterior">Mesmo mês do ano anterior</option></select></div>
@@ -181,16 +182,20 @@
       <button class="btn-sm" id="edCopiar" onclick="copiarAnterior()">Copiar do mês anterior</button>
       <span class="dim" id="edInfo" style="align-self:center"></span>
     </div>
+    <div class="aviso" id="edLegado" hidden style="margin-bottom:8px"></div>
     <div style="overflow:auto;flex:1">
       <table>
         <thead><tr><th>Vendedor</th><th class="num">Venda (R$)</th><th class="num">Clientes</th><th class="num">Mix</th>
           <th class="num">Venda no mês</th><th></th></tr></thead>
         <tbody id="edCorpo"></tbody>
         <tfoot><tr class="total"><td>Soma digitada <span class="dim" id="edPreench"></span></td>
-          <td class="num" id="edTotVenda">—</td><td class="num" id="edTotCli">—</td><td class="num" id="edTotMix">—</td><td colspan="2"></td></tr></tfoot>
+          <td class="num" id="edTotVenda">—</td><td class="num" id="edTotCli">—</td><td class="num" id="edTotMix">—</td><td colspan="2"></td></tr>
+          <tr><td colspan="6" class="dim" id="edTotGeral" style="text-align:right"></td></tr></tfoot>
       </table>
     </div>
-    <div class="nota">Vazio ou 0 = sem meta naquele indicador. A sugestão é um ponto de partida (o que o vendedor fez); revise antes de salvar.
+    <div class="nota">A meta é <b>por empresa</b>: troque a empresa acima e lance as duas (quem só vende para uma deixa a outra vazia);
+      com as duas empresas na tela, o painel mostra a soma. Salvar grava as duas de uma vez.
+      Vazio ou 0 = sem meta naquele indicador. A sugestão é um ponto de partida (o que o vendedor fez NAQUELA empresa); revise antes de salvar.
       Clientes e mix são contagens: a soma da equipe passa do total da empresa quando dois vendedores atendem o mesmo cliente.</div>
   </div>
 </div>
@@ -274,12 +279,16 @@ function renderInd() {
   const m = aba, t = d.total[m], dias = d.dias;
   document.getElementById('diasInfo').textContent =
     `Dias úteis: ${dias.decorridos} de ${dias.mes} · ${dias.restantes} restantes · vendas até ${new Date(d.vendas_ate + 'T12:00').toLocaleDateString('pt-BR')}`;
-  const quem = d.codusur ? (d.vendedor_nome || 'vendedor') : 'equipe';
+  const empN = d.empresa ? d.empresa.nome : (d.empresas || []).map(e => e.nome).join(' + ');
+  const quem = (d.codusur ? (d.vendedor_nome || 'vendedor') : 'equipe') + (empN ? ' · ' + empN : '');
   const av = document.getElementById('avisoInd');
-  av.hidden = d.tem_meta;
-  av.innerHTML = `Nenhuma meta de venda, clientes ou mix lançada para ${rotMes(d.anomes)}` +
-    (!ehAdmin ? ' — o administrador lança em Metas.' : ' — use <b>✏️ Editar metas</b> (dá para partir da sugestão pelo histórico).') +
-    ' Abaixo, o realizado do mês.';
+  av.hidden = d.tem_meta && !d.metas_sem_empresa;
+  av.innerHTML = !d.tem_meta
+    ? `Nenhuma meta de venda, clientes ou mix lançada para ${rotMes(d.anomes)}${d.empresa ? ' na ' + esc(d.empresa.nome) : ''}` +
+      (!ehAdmin ? ' — o administrador lança em Metas.' : ' — use <b>✏️ Editar metas</b> (dá para partir da sugestão pelo histórico).') +
+      ' Abaixo, o realizado do mês.'
+    : `${d.metas_sem_empresa} vendedor(es) com meta lançada antes da divisão por empresa — entra só no total das duas empresas.` +
+      (ehAdmin ? ' Abra <b>✏️ Editar metas</b> e lance por empresa.' : '');
   document.getElementById('gaugeTitulo').textContent = `${IND[m].nome} — realizado × meta (${quem})`;
   document.getElementById('gaugePct').textContent = PCT1(t.pct_realizado);
   document.getElementById('gaugeSub').innerHTML = t.meta ? `${fmtI(m, t.realizado)} <span class="dim">de</span> ${fmtI(m, t.meta)}` : `${fmtI(m, t.realizado)} · sem meta`;
@@ -319,15 +328,19 @@ function renderInd() {
   document.getElementById('corpoInd').innerHTML = html || '<tr><td colspan="8" class="vazio">Nenhum vendedor recebe meta.</td></tr>';
   const fora = d.venda_fora_da_meta;
   document.getElementById('notaInd').innerHTML =
-    `A meta é <b>por vendedor, por mês</b> (✏️ Editar metas). Projeção = realizado ÷ dias úteis decorridos × dias úteis do mês. ` +
+    `A meta é <b>por vendedor, por mês e por empresa</b> (✏️ Editar metas)` +
+    (d.empresa ? ` — aqui, a da <b>${esc(d.empresa.nome)}</b>. ` : ((d.empresas || []).length > 1 ? `; com as duas empresas na tela, meta e realizado são a <b>soma</b> de ${(d.empresas || []).map(e => esc(e.nome)).join(' e ')}` + (m !== 'venda' ? ' (cliente/produto que entra nas duas conta nas duas). ' : '. ') : '. ')) +
+    `Projeção = realizado ÷ dias úteis decorridos × dias úteis do mês. ` +
     (m === 'venda' ? 'Venda = valor das notas do mês. ' : m === 'clientes' ? 'Clientes = clientes diferentes que compraram no mês. ' : 'Mix = produtos diferentes vendidos no mês. ') +
     (m !== 'venda' ? 'No total, cada cliente/produto conta uma vez — por isso ele não é a soma das linhas. ' : '') +
     'A venda da carteira compartilhada (dupla) conta para quem tirou o pedido no app.' +
     (fora ? ` Fora do total: ${BRL(fora)} de venda sem vendedor na meta (dupla sem pedido no app, quem está fora da meta).` : '');
 }
 
-// ── Editor (admin): metas de venda, clientes e mix por vendedor ──
-let edVend = [], edSug = null, edSugChave = '';
+// ── Editor (admin): metas de venda, clientes e mix por vendedor, POR EMPRESA ──
+// edVals[empresa][codusur][indicador] = texto digitado (o que está na tela é só a empresa escolhida).
+let edVend = [], edEmps = [], edEmp = null, edVals = {}, edOrig = {}, edSug = null, edSugChave = '';
+const IND3 = ['venda', 'clientes', 'mix'];
 function toast(msg, tipo) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.style.display = 'block';
@@ -335,6 +348,7 @@ function toast(msg, tipo) {
   clearTimeout(t._t); t._t = setTimeout(() => t.style.display = 'none', 4000);
 }
 const mesAnterior = am => (am % 100 === 1 ? am - 89 : am - 1);
+const _txt = v => v == null ? '' : String(v);
 async function abrirEditor() {
   const am = +document.getElementById('mes').value;
   document.getElementById('edTitulo').textContent = `Metas de ${rotMes(am)} — venda, clientes e mix por vendedor`;
@@ -346,35 +360,75 @@ async function abrirEditor() {
     const r = await fetch('/api/admin/metas/indicadores?anomes=' + am, {credentials: 'same-origin'});
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || 'Erro ' + r.status);
-    edVend = j.vendedores;
+    edVend = j.vendedores; edEmps = j.empresas || [];
   } catch (e) { toast('Erro ao carregar: ' + e.message, 'err'); return; }
-  const inp = (cod, ind, v) => `<input type="number" min="0" step="${ind === 'venda' ? 100 : 1}" id="ed_${ind}_${cod}" data-orig="${v ?? ''}"
-     value="${v ?? ''}" placeholder="sem meta" oninput="somarEditor()">`;
+  edVals = {}; edOrig = {};
+  for (const e of edEmps) {
+    const f = String(e.codfilial); edVals[f] = {}; edOrig[f] = {};
+    for (const v of edVend) {
+      const mt = (v.metas || {})[f] || {};
+      edVals[f][v.codusur] = Object.fromEntries(IND3.map(i => [i, _txt(mt[i])]));
+      edOrig[f][v.codusur] = { ...edVals[f][v.codusur] };
+    }
+  }
+  // empresa de partida: a do filtro do painel (se houver), senão a primeira
+  edEmp = String((dInd && dInd.empresa && dInd.empresa.codfilial) || (edEmps[0] || {}).codfilial || '');
+  const leg = edVend.filter(v => v.sem_empresa);
+  const bl = document.getElementById('edLegado');
+  bl.hidden = !leg.length;
+  bl.innerHTML = leg.length ? `${leg.length} vendedor(es) têm meta deste mês lançada <b>antes da divisão por empresa</b> (aparece em cinza embaixo do nome).
+    Ao salvar, ela é trocada pelas metas por empresa — lance nas duas antes de salvar.` : '';
+  pintarEditor();
+}
+function _guardarTela() {
+  if (!edEmp || !edVals[edEmp]) return;
+  for (const v of edVend) for (const i of IND3) {
+    const e = document.getElementById(`ed_${i}_${v.codusur}`);
+    if (e) edVals[edEmp][v.codusur][i] = e.value.trim();
+  }
+}
+function trocarEmpEditor(f) { _guardarTela(); edEmp = String(f); pintarEditor(); }
+function pintarEditor() {
+  document.getElementById('edEmps').innerHTML = edEmps.map(e =>
+    `<button class="tab ${String(e.codfilial) === edEmp ? 'active' : ''}" onclick="trocarEmpEditor(${e.codfilial})">${esc(e.nome)}</button>`).join('');
+  const vals = edVals[edEmp] || {};
+  const inp = (cod, ind) => `<input type="number" min="0" step="${ind === 'venda' ? 100 : 1}" id="ed_${ind}_${cod}"
+     value="${esc((vals[cod] || {})[ind] || '')}" placeholder="sem meta" oninput="somarEditor()">`;
+  const leg = s => !s ? '' : `<div class="dim" style="font-size:.7rem">antes, sem empresa: ${[s.venda ? BRL(s.venda) : '', s.clientes ? s.clientes + ' cli' : '', s.mix ? s.mix + ' mix' : ''].filter(Boolean).join(' · ')}</div>`;
   document.getElementById('edCorpo').innerHTML = edVend.map(v => `<tr>
-    <td>${esc(v.nome)}</td><td class="num">${inp(v.codusur, 'venda', v.venda)}</td>
-    <td class="num">${inp(v.codusur, 'clientes', v.clientes)}</td><td class="num">${inp(v.codusur, 'mix', v.mix)}</td>
-    <td class="num dim">${BRL(v.venda_real)}</td>
-    <td><button class="btn-sm" style="padding:4px 8px" title="Sugerir pelo histórico deste vendedor" onclick="sugerirLinha(${v.codusur})">📊</button></td></tr>`).join('')
+    <td>${esc(v.nome)}${leg(v.sem_empresa)}</td><td class="num">${inp(v.codusur, 'venda')}</td>
+    <td class="num">${inp(v.codusur, 'clientes')}</td><td class="num">${inp(v.codusur, 'mix')}</td>
+    <td class="num dim">${BRL((v.venda_real || {})[edEmp] || 0)}</td>
+    <td><button class="btn-sm" style="padding:4px 8px" title="Sugerir pelo histórico deste vendedor nesta empresa" onclick="sugerirLinha(${v.codusur})">📊</button></td></tr>`).join('')
     || '<tr><td colspan="6" class="vazio">Nenhum vendedor recebe meta (Equipe e metas).</td></tr>';
-  document.getElementById('edInfo').textContent = `${edVend.length} vendedores`;
+  const nome = (edEmps.find(e => String(e.codfilial) === edEmp) || {}).nome || '';
+  document.getElementById('edInfo').textContent = `${edVend.length} vendedores · lançando a meta da ${nome}`;
   somarEditor();
 }
 function fecharEditor() { document.getElementById('edFundo').hidden = true; }
 function valorEd(cod, ind) { const e = document.getElementById(`ed_${ind}_${cod}`); return e ? e.value.trim() : ''; }
 function somarEditor() {
+  _guardarTela();
   let tv = 0, tc = 0, tm = 0, n = 0;
   for (const v of edVend) {
-    const a = +valorEd(v.codusur, 'venda') || 0, b = +valorEd(v.codusur, 'clientes') || 0, c = +valorEd(v.codusur, 'mix') || 0;
+    const x = (edVals[edEmp] || {})[v.codusur] || {};
+    const a = +x.venda || 0, b = +x.clientes || 0, c = +x.mix || 0;
     tv += a; tc += b; tm += c; if (a || b || c) n++;
-    for (const ind of ['venda', 'clientes', 'mix']) {
+    for (const ind of IND3) {
       const e = document.getElementById(`ed_${ind}_${v.codusur}`);
-      if (e) e.classList.toggle('mudou', e.value.trim() !== String(e.dataset.orig));
+      if (e) e.classList.toggle('mudou', e.value.trim() !== ((edOrig[edEmp] || {})[v.codusur] || {})[ind]);
     }
   }
   document.getElementById('edTotVenda').textContent = BRL(tv);
   document.getElementById('edTotCli').textContent = tc.toLocaleString('pt-BR');
   document.getElementById('edTotMix').textContent = tm.toLocaleString('pt-BR');
   document.getElementById('edPreench').textContent = `(${n} de ${edVend.length} com meta)`;
+  if (edEmps.length > 1) {
+    const geral = edEmps.map(e => { const f = String(e.codfilial);
+      return `${esc(e.nome)} ${BRL(edVend.reduce((s, v) => s + (+((edVals[f] || {})[v.codusur] || {}).venda || 0), 0))}`; });
+    const tot = edEmps.reduce((s, e) => s + edVend.reduce((t, v) => t + (+((edVals[String(e.codfilial)] || {})[v.codusur] || {}).venda || 0), 0), 0);
+    document.getElementById('edTotGeral').innerHTML = `Venda nas duas empresas: ${geral.join(' + ')} = <b>${BRL(tot)}</b>`;
+  } else document.getElementById('edTotGeral').textContent = '';
 }
 async function _sugestoes() {
   const am = document.getElementById('mes').value, met = document.getElementById('edMetodo').value;
@@ -389,18 +443,19 @@ async function _sugestoes() {
 }
 function _aplicar(cod, s) {
   if (!s) return;
-  for (const ind of ['venda', 'clientes', 'mix']) {
+  for (const ind of IND3) {
     const e = document.getElementById(`ed_${ind}_${cod}`);
     if (e) e.value = s[ind] ? (ind === 'venda' ? Math.round(s[ind]) : s[ind]) : '';
   }
 }
 async function sugerirLinha(cod) {
-  try { const s = await _sugestoes(); _aplicar(cod, s[String(cod)]); somarEditor(); }
+  try { const s = await _sugestoes(); _aplicar(cod, (s[edEmp] || {})[String(cod)]); somarEditor(); }
   catch (e) { toast('Sugestão falhou: ' + e.message, 'err'); }
 }
 async function sugerirTodos() {
-  try { const s = await _sugestoes(); edVend.forEach(v => _aplicar(v.codusur, s[String(v.codusur)])); somarEditor();
-        toast('Sugestões aplicadas — revise e salve', 'ok'); }
+  try { const s = await _sugestoes(); edVend.forEach(v => _aplicar(v.codusur, (s[edEmp] || {})[String(v.codusur)])); somarEditor();
+        const nome = (edEmps.find(e => String(e.codfilial) === edEmp) || {}).nome || '';
+        toast(`Sugestões da ${nome} aplicadas — revise, faça a outra empresa e salve`, 'ok'); }
   catch (e) { toast('Sugestão falhou: ' + e.message, 'err'); }
 }
 async function copiarAnterior() {
@@ -409,16 +464,26 @@ async function copiarAnterior() {
     const r = await fetch('/api/admin/metas/indicadores?anomes=' + ant, {credentials: 'same-origin'});
     const j = await r.json();
     if (!r.ok || !j.ok) throw new Error(j.error || 'Erro ' + r.status);
-    const por = Object.fromEntries(j.vendedores.map(v => [v.codusur, v]));
-    edVend.forEach(v => _aplicar(v.codusur, por[v.codusur] || {}));
-    somarEditor();
-    toast(`Metas de ${rotMes(ant)} copiadas — revise e salve`, 'ok');
+    const por = Object.fromEntries(j.vendedores.map(v => [v.codusur, v.metas || {}]));
+    _guardarTela();
+    for (const e of edEmps) {               // copia as DUAS empresas
+      const f = String(e.codfilial);
+      for (const v of edVend) { const mt = (por[v.codusur] || {})[f] || {}; edVals[f][v.codusur] = Object.fromEntries(IND3.map(i => [i, _txt(mt[i])])); }
+    }
+    pintarEditor();
+    toast(`Metas de ${rotMes(ant)} copiadas (as duas empresas) — revise e salve`, 'ok');
   } catch (e) { toast('Não deu para copiar: ' + e.message, 'err'); }
 }
 async function salvarEditor() {
+  _guardarTela();
   const am = +document.getElementById('mes').value;
-  const metas = edVend.map(v => ({ codusur: v.codusur, venda: valorEd(v.codusur, 'venda'),
-    clientes: valorEd(v.codusur, 'clientes'), mix: valorEd(v.codusur, 'mix') }));
+  const metas = [];
+  for (const e of edEmps) for (const v of edVend) {
+    const x = edVals[String(e.codfilial)][v.codusur];
+    metas.push({ codusur: v.codusur, codfilial: e.codfilial, venda: x.venda, clientes: x.clientes, mix: x.mix });
+  }
+  const leg = edVend.filter(v => v.sem_empresa).length;
+  if (leg && !confirm(`${leg} vendedor(es) têm meta deste mês lançada antes da divisão por empresa. Ao salvar, ela é trocada pelas metas por empresa. Continuar?`)) return;
   try {
     const r = await fetch('/api/admin/metas/indicadores', { method: 'PUT', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ anomes: am, metas }) });

@@ -41,7 +41,7 @@ Pronto e testado em ambiente local (dezembro/2026), ainda **não publicado** no 
 - análises comerciais lendo a planilha de controle de vendas da Sollis (histórico) e o cadastro do Athenas;
 - carga do Athenas a partir de uma **cópia** do banco Firebird (notas, itens, clientes, produtos), com
   vínculo aos códigos da plataforma e sincronia do cliente novo;
-- app do vendedor (PWA) com pedido, fila sem sinal, edição/cancelamento e cadastro pelo CNPJ;
+- app do vendedor (PWA) com pedido, fila sem sinal, edição/cancelamento, cadastro pelo CNPJ e **plano de ação** do cliente (o mesmo do painel: "+ Plano" na lista de hoje, em Clientes e na ficha; precisa de sinal para gravar);
 - fila do faturamento com o ciclo completo do pedido;
 - cadastro de clientes editável, preços e condições comerciais editáveis, tudo com registro;
 - metas por produto.
@@ -68,18 +68,19 @@ paisagem não deixa mais a fileira de gráficos para fora da tela.
 |---|---|---|
 | Dashboard | `/` | Venda, clientes positivados, ticket, mix (produtos por cliente), clientes novos **no período escolhido**; venda mês a mês com o ano anterior, crescimento contra o mesmo período do ano anterior (receita, clientes, mix = pares cliente × produto — segue o período), maiores departamentos, vendedores e clientes |
 | Pedidos | `/pedidos` | Pedidos tirados no app (ou pelo botão "Novo pedido"): quanto entrou, faturado, em aberto, aguardando autorização de preço, cancelados, tempo até faturar, semana a semana, por vendedor, produtos mais pedidos e a lista (abre no Faturamento). Período pela data do pedido; vendedor vê só os dele |
-| Carteira | `/carteira` | Carteira por RFM (clientes com compra em 24 meses e, ao lado, quantos compraram em 12 — a base do Gerencial), ficha do cliente, **quem atender hoje** (pelo ciclo de recompra) e plano por cliente (CRM leve). Pedido do app mais novo que a última nota da base aparece na linha ("🧾 faturado no app" / "🛒 pedido no app"): a venda só entra nos números depois da carga da madrugada |
-| Metas | `/metas` | Abas **Venda · Clientes · Mix** (o painel de Metas da Multpel): meta do mês por vendedor em venda (R$), clientes positivados e mix de produtos, com medidor, realizado, falta, falta por dia útil, projeção, venda por dia e tabela por vendedor com total; editor só admin (✏️ Editar metas) com sugestão pelo histórico (média de 3 meses ou mesmo mês do ano anterior, + crescimento) e cópia do mês anterior. Rentabilidade fica de fora (base sem custo). Clientes e mix contam distinto: o total não é a soma das linhas. Aba **Por produto**: meta em quantidade por produto: realizado, % atingido, projeção por dias úteis, falta por dia; empresa e por vendedor. A meta de cada vendedor é a da tabela de preços ou a ajustada no mês em **Equipe e metas**; na visão da empresa, a soma das metas de quem recebe meta. Dupla não tem meta: a venda da carteira compartilhada conta para quem tirou o pedido no app (NF do pedido faturado); sem pedido do app, fica na dupla |
+| Carteira | `/carteira` | Carteira por RFM (clientes com compra em 24 meses e, ao lado, quantos compraram em 12 — a base do Gerencial), ficha do cliente, **quem atender hoje** (pelo ciclo de recompra, com o vendedor na lista, no CSV e no PDF) e plano por cliente (CRM leve). Pedido do app mais novo que a última nota da base aparece na linha ("🧾 faturado no app" / "🛒 pedido no app"): a venda só entra nos números depois da carga da madrugada |
+| Metas | `/metas` | Abas **Venda · Clientes · Mix** (o painel de Metas da Multpel): meta do mês por vendedor **e por empresa** (Sollis, Active; com as duas na tela, a soma) em venda (R$), clientes positivados e mix de produtos, com medidor, realizado, falta, falta por dia útil, projeção, venda por dia e tabela por vendedor com total; editor só admin (✏️ Editar metas) com sugestão pelo histórico (média de 3 meses ou mesmo mês do ano anterior, + crescimento) e cópia do mês anterior. Rentabilidade fica de fora (base sem custo). Clientes e mix contam distinto: o total não é a soma das linhas. Aba **Por produto**: meta em quantidade por produto: realizado, % atingido, projeção por dias úteis, falta por dia; empresa e por vendedor. A meta de cada vendedor é a da tabela de preços ou a ajustada no mês em **Equipe e metas**; na visão da empresa, a soma das metas de quem recebe meta. Dupla não tem meta: a venda da carteira compartilhada conta para quem tirou o pedido no app (NF do pedido faturado); sem pedido do app, fica na dupla |
 | Faturamento | `/faturamento` | Fila dos pedidos do app: faturar (total/parcial), cancelar, cadastro do cliente novo para o ERP, histórico |
 | Cadastros | `/cadastros` | Cadastro de clientes (ERP + correções), clientes novos do app × ERP, divergências, "a atualizar no Athenas" |
 | Vendedores | `/vendedores` | Ranking e indicadores no período escolhido e clientes positivados mês a mês **dos vendedores filtrados**; lista de vendedores no filtro — com um só, o gráfico vira a venda dele mês a mês; **PDF** com o que está na tela (`/api/vendedores/pdf`); cockpit individual em `/vendedor/<cod>` (venda e positivação mês a mês com o ano anterior) |
 | Categorias | `/categorias` | Venda por departamento, com os clientes de cada um |
-| Curva ABC | `/abc` | ABC de produtos e clientes |
+| Curva ABC | `/abc` | ABC de produtos e clientes; o maior item do escopo é sempre A (com um cliente filtrado, a curva é a das compras dele). Clique no produto: venda mensal, quem vende e os **10 maiores clientes** do item |
 | Mix | `/mix` | Clientes que deixaram de comprar uma categoria |
 | Radar | `/radar` | Produto × cliente pelo **ciclo de cada cliente**: Comprando (dentro do ritmo dele), Atrasado (passou de 2× o intervalo de compra) e Parou (3× ou mais). Sem ritmo conhecido, a régua é a janela da tela (≤ janela, ≤ 2× janela). Mesma régua do app e da Carteira (`pedido.situacao_radar`) |
 | Tendências | `/tendencias` | Cohort de clientes por mês de aquisição |
 | Gerencial | `/gerencial` | Cobertura da carteira por vendedor; faixas de recência com total e o "em dia" (0–30) como parte do total |
 | Recuperação | `/recuperacao` | Carteira em risco × recuperada |
+| Tratativas | `/tratativas` | Histórico do plano de ação para o líder (igual à Multpel): constância por pessoa, conversão em 15 dias por faixa de recência, retornos e transferências pendentes, linha do tempo do cliente (`tratativas.py`) |
 | Evolução | `/evolucao` | Evolução mensal da carteira, antes × depois do uso |
 | Equipe e metas | `/admin/equipe` | **Só admin.** Cadastrar vendedor novo, desativar quem saiu (com a carteira indo para quem entrou e o login bloqueado), tirar da meta; lançar a meta do mês por vendedor e produto |
 | Preços e condições | `/admin/comercial` | **Só admin.** Preços de todos os produtos, condições de pagamento, regras comerciais, **limite de comissão** e registro |
@@ -273,8 +274,12 @@ app e a carga da planilha **reaplica** (antes das trocas de vendedor):
 
 ### Metas por indicador (`/metas`, abas Venda · Clientes · Mix)
 
-Meta do mês por vendedor em `meta_indicador` (banco do app; vazio ou 0 = sem meta), histórico em
-`meta_indicador_hist` (aparece no Registro, área "Metas do mês"). Quem recebe meta e a venda da dupla seguem a
+Meta do mês por vendedor **e por empresa** em `meta_indicador` (chave `anomes, codusur, codfilial`; banco do app;
+vazio ou 0 = sem meta), histórico em `meta_indicador_hist` (aparece no Registro, área "Metas do mês", com a empresa).
+O painel segue o filtro de empresa: uma empresa → a meta e o realizado dela; as duas → a **soma** (clientes e mix
+também: cliente que compra das duas conta nas duas, a mesma régua na meta e no realizado). O editor tem uma aba por
+empresa e salva as duas juntas; a sugestão sai do histórico do vendedor NAQUELA empresa. `codfilial = 0` = meta
+lançada antes de 09/12/2026, sem empresa: entra só na soma, o editor mostra e a troca ao salvar o mês. Quem recebe meta e a venda da dupla seguem a
 mesma régua das metas por produto (`_universo_meta`, nota do pedido do app). Realizado = notas do mês na base de
 vendas; projeção = realizado ÷ dias úteis decorridos × dias úteis do mês (`metas.py`). Rotas: `/api/metas/indicadores`
 (painel; vendedor vê só o dele), `/api/admin/metas/indicadores` (GET editor, PUT salvar) e `.../sugestao`.

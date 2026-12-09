@@ -51,9 +51,10 @@ def test_venda_zero_ou_negativa_vira_C_sem_quebrar():
     out = curva_abc.classificar(_itens([60, 30, 10, 0, -5]))
     assert [i['classe'] for i in out] == ['A', 'B', 'C', 'C', 'C']
     assert out[3]['pct'] == 0 and out[4]['pct'] == 0
-    # ⚠️ Pareto degenerado: 1 item = 100% da venda → cai em C (é o comportamento do Compras
-    # também, e é por isso que a amostra pequena AVISA). Travado para ninguém "consertar" só aqui.
-    assert curva_abc.classificar(_itens([100]))[0]['classe'] == 'C'
+    # Pareto degenerado: 1 item = 100% da venda. Era C (regra do Compras da Multpel); na Sollis o maior
+    # item é sempre A (09/12/2026 — curva de um cliente que só compra 1 produto mostrava o produto em C).
+    assert curva_abc.classificar(_itens([100]))[0]['classe'] == 'A'
+    assert [i['classe'] for i in curva_abc.classificar(_itens([85, 8, 7]))] == ['A', 'B', 'C']
     assert curva_abc.classificar([]) == []
     assert all(i['classe'] == 'C' for i in curva_abc.classificar(_itens([0, 0])))
 

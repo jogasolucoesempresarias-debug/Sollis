@@ -13,6 +13,8 @@
 <!-- Mesma paleta da plataforma (tokens de /static/tema.css: escuro padrão, claro opcional). -->
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/tema.css">
+<!-- plano de ação do cliente: o MESMO componente do painel (Carteira/Recuperação) — Sollis 09/12/2026 -->
+<script src="/static/plano-cliente.js"></script>
 <script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
 <style>
 :root{--cor:var(--accent);--cor-esc:var(--accent);--fundo:var(--bg);--card:var(--surface);--campo:var(--surface2);--txt:var(--text);--mut:var(--text-dim);--linha:var(--border);--ok:var(--green);--alerta:var(--yellow);--erro:var(--red);--suave:rgba(var(--accent-rgb),.12);--sobre:var(--sobre-accent)}
@@ -42,6 +44,9 @@ nav.tabs a.novo span.bola svg{stroke:var(--sobre)}
 .linha .t b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .linha .t small{color:var(--mut);font-size:12.5px}
 .comp{color:var(--cor);font-weight:650}
+.linha .pl{margin-top:5px}
+.linha .pc-selo,.card .pc-selo{white-space:normal;text-align:left;font-size:12.5px;padding:5px 10px;line-height:1.3}
+.pc-modal{font-size:15px}.pc-st button{padding:11px 6px;font-size:13px}.pc-modal textarea{font-size:14px}
 .fila-n{position:absolute;top:3px;left:calc(50% + 7px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--alerta);color:#111;font-size:11px;font-weight:800;line-height:18px;text-align:center}
 .fila-n.erro{background:var(--erro);color:#fff}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:40;max-width:92vw;background:var(--card);color:var(--txt);border:1px solid var(--linha);border-left:4px solid var(--ok);border-radius:12px;padding:11px 14px;font-size:13.5px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.35);transition:opacity .5s}
@@ -265,10 +270,18 @@ function compartilhado(c) {   // cliente de dupla ("Ana/Beto"): carteira compart
   const outros = String(c.vendedor).split('/').map(s => s.trim()).filter(n => _nomeNorm(n) !== meu && !meu.includes(_nomeNorm(n)));
   return ` · <span class="comp">compartilhado${outros.length === 1 ? ' com ' + esc(outros[0]) : ''}</span>`;
 }
+function seloPlano(c) {   // plano de ação (CRM leve): registrar a tratativa direto da lista
+  return window.PlanoCliente && c.codcli != null ? `<div class="pl">${PlanoCliente.selo(c.codcli, c.plano, c.cliente)}</div>` : '';
+}
 function linhaCliente(c) {
   const ritmo = c.ciclo_pessoal ? `faz pedido a cada ~${c.ciclo_pessoal}d · ` : '';
-  return `<div class="linha" data-cli="${c.codcli}"><div class="t"><b>${esc(c.cliente)}</b><small>${ritmo}última ${dataBR(c.ultima_compra)}${compartilhado(c)}</small></div>${situacao(c)}</div>`;
+  return `<div class="linha" data-cli="${c.codcli}"><div class="t"><b>${esc(c.cliente)}</b><small>${ritmo}última ${dataBR(c.ultima_compra)}${compartilhado(c)}</small>${seloPlano(c)}</div>${situacao(c)}</div>`;
 }
+// registrou a tratativa: a carteira guardada no aparelho fica velha (Retornos agendados lê dela)
+document.addEventListener('plano:salvo', ev => {
+  const d = ev.detail || {};
+  if (S.carteira) { const c = S.carteira.find(x => x.codcli === d.codcli); if (c) c.plano = d.resumo; }
+});
 function linhaPedido(p) {
   const cls = {a_faturar: 'ate', faturado: 'ok', parcial: 'neu', cancelado: 'urg'}[p.status] || 'neu';
   return `<div class="linha" data-ped="${p.id}"><div class="t"><b>#${p.id} · ${esc(p.cliente_nome)}</b><small>${dataBR(p.criado_em)} · ${p.itens} ${p.itens === 1 ? 'item' : 'itens'} · ${brl(p.total)}${p.nf ? ' · NF ' + esc(p.nf) : ''}</small></div><span class="chip ${p.autorizacao === 'pendente' ? 'urg' : cls}">${p.autorizacao === 'pendente' ? 'aguardando autorização' : esc(p.status_rotulo)}</span></div>`;
@@ -338,11 +351,20 @@ async function telaCliente(codcli) {
         ? `<a class="btn" href="https://wa.me/55${zap}" target="_blank" rel="noopener">WhatsApp</a>`
         : `<a class="btn" href="#/cadastro/${codcli}" style="opacity:.75" title="O cadastro só tem telefone fixo">Cadastrar WhatsApp</a>`}</div>
       <div class="btns"><a class="btn pri" href="#/pedido/${codcli}">Novo pedido</a><button class="btn" id="repetir" ${ultData ? '' : 'disabled'}>Repetir última compra</button></div></div>
+    <div class="secao">Plano de ação</div><div class="card" id="plano"><div style="color:var(--mut);font-size:13px;margin-bottom:8px">O que foi feito com o cliente desde a última compra. Zera quando ele compra.</div><div id="planoSelo"><span class="vazio" style="padding:4px">…</span></div></div>
     ${cadastro(j.cadastro, codcli)}
     ${ponto.length ? `<div class="secao">No ponto de repor</div><div class="card">${ponto.map(lp).join('')}</div>` : ''}
     <div class="secao">O que costuma comprar</div><div class="card">${compra.length ? compra.slice(0, 15).map(lp).join('') : '<div class="vazio">' + (ponto.length ? 'Nada além do que está no ponto.' : 'Sem histórico.') + '</div>'}</div>
     ${parou.length ? `<div class="secao">Parou de comprar — recuperar</div><div class="card">${parou.map(lp).join('')}</div>` : ''}
     ${(j.pedidos || []).length ? `<div class="secao">Pedidos</div><div class="card">${j.pedidos.map(linhaPedido).join('')}</div>` : ''}`);
+  const ps = $('#planoSelo');
+  if (window.PlanoCliente && ps) {
+    const daCarteira = (S.carteira || []).find(x => String(x.codcli) === String(codcli));
+    const pinta = r => { ps.innerHTML = PlanoCliente.selo(Number(codcli), r, c.cliente); };
+    if (daCarteira && daCarteira.plano) pinta(daCarteira.plano);
+    PlanoCliente.resumos([Number(codcli)]).then(rs => pinta(rs[codcli] || rs[String(codcli)] || {}))
+      .catch(() => { if (!daCarteira) pinta({}); });
+  } else if (ps) ps.innerHTML = '<span class="vazio" style="padding:4px">Indisponível.</span>';
   const rep = $('#repetir');
   if (rep) rep.onclick = () => {
     const itens = prods.filter(p => p.ultima_compra === ultData).map(p => ({codprod: p.codprod, qtd: p.ultima_qtd, tipo_preco: 'varejo', preco_unit: null}));

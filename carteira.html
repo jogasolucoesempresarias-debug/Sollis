@@ -512,6 +512,7 @@
             <thead><tr>
               <th></th>
               <th class="sortable" data-sort="cliente"        onclick="ordenarProximo('cliente')">Cliente<span class="sort-ind">↕</span></th>
+              <th class="sortable" data-sort="vendedor"       onclick="ordenarProximo('vendedor')">Vendedor<span class="sort-ind">↕</span></th>
               <th>Telefone</th>
               <th class="sortable" data-sort="ultima_compra"  onclick="ordenarProximo('ultima_compra')">Últ. compra<span class="sort-ind">↕</span></th>
               <th class="sortable" data-sort="ciclo"          onclick="ordenarProximo('ciclo')">Ciclo<span class="sort-ind">↕</span></th>
@@ -1256,7 +1257,7 @@ function atualizarIndProximo() {
 }
 async function carregarProximo() {
   const body = document.getElementById('ppBody');
-  body.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--text-dim);padding:18px;">Carregando...</td></tr>';
+  body.innerHTML = '<tr><td colspan="11" style="text-align:center;color:var(--text-dim);padding:18px;">Carregando...</td></tr>';
   try {
     const r = await fetchJSON('/api/carteira/proximo-pedido?' + _ppParams().toString());
     _ppRows = r.rows || [];
@@ -1267,7 +1268,7 @@ async function carregarProximo() {
     atualizarIndProximo();
     renderProximo();
   } catch (e) {
-    body.innerHTML = `<tr><td colspan="10" style="text-align:center;color:var(--red);padding:18px;">Erro: ${e.message || e}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="11" style="text-align:center;color:var(--red);padding:18px;">Erro: ${e.message || e}</td></tr>`;
   }
 }
 function renderPpCards(c) {
@@ -1348,7 +1349,7 @@ function _statusBadge(s) {
 function renderProximo() {
   const body = document.getElementById('ppBody');
   if (!_ppRows.length) {
-    body.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--text-dim);padding:18px;">Nenhum cliente nessa janela 🎉</td></tr>';
+    body.innerHTML = '<tr><td colspan="11" style="text-align:center;color:var(--text-dim);padding:18px;">Nenhum cliente nessa janela 🎉</td></tr>';
     return;
   }
   body.innerHTML = _ppRows.map(c => {
@@ -1358,6 +1359,7 @@ function renderProximo() {
     return `<tr class="pp-row${pl.destaque ? ' pp-retorno' : ''}" onclick="toggleProdutos(${c.codcli}, this)" style="cursor:pointer;">
       <td><span class="caret" id="pp-caret-${c.codcli}">▸</span></td>
       <td>${c.cliente || '#' + c.codcli}<div style="font-size:.68rem;color:var(--text-dim);">${c.cidade || ''} ${c.uf || ''} · cod ${c.codcli}</div></td>
+      <td>${String(c.vendedor || '—').replace(/[<>&"]/g, '')}</td>
       <td>${c.telefone || '—'}</td>
       <td>${c.ultima_compra || '—'}</td>
       <td>${c.ciclo_pessoal != null ? c.ciclo_pessoal + 'd' : '—'}</td>
@@ -1376,7 +1378,7 @@ async function toggleProdutos(codcli, tr) {
   if (caret) caret.textContent = '▾';
   const det = document.createElement('tr');
   det.id = 'pp-prod-' + codcli;
-  det.innerHTML = '<td></td><td colspan="9" style="color:var(--text-dim);padding:8px 11px;">Carregando produtos...</td>';
+  det.innerHTML = '<td></td><td colspan="10" style="color:var(--text-dim);padding:8px 11px;">Carregando produtos...</td>';
   tr.parentNode.insertBefore(det, tr.nextSibling);
   try {
     const r = await fetchJSON(`/api/carteira/cliente/${codcli}/produtos?limit=10`);
@@ -1384,11 +1386,11 @@ async function toggleProdutos(codcli, tr) {
     const lis = ps.length ? ps.map(p =>
       `<li>${p.descricao} <span style="color:var(--text-dim);">— ${NUM.format(Math.round(p.qt_12m))} un · ${BRL.format(p.venda_12m)}</span></li>`).join('')
       : '<li style="color:var(--text-dim);">Sem produtos no período.</li>';
-    det.innerHTML = `<td></td><td colspan="9" style="padding:8px 11px 12px;">
+    det.innerHTML = `<td></td><td colspan="10" style="padding:8px 11px 12px;">
       <div style="font-size:.72rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;">Top produtos a oferecer (12m)</div>
       <ol style="margin:0;padding-left:20px;font-size:.8rem;line-height:1.7;">${lis}</ol></td>`;
   } catch (e) {
-    det.innerHTML = `<td></td><td colspan="9" style="color:var(--red);padding:8px 11px;">Erro ao carregar produtos: ${e.message || e}</td>`;
+    det.innerHTML = `<td></td><td colspan="10" style="color:var(--red);padding:8px 11px;">Erro ao carregar produtos: ${e.message || e}</td>`;
   }
 }
 function exportarProximoCSV() {

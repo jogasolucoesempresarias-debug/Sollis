@@ -2689,6 +2689,7 @@ import recuperacao as recup  # módulo puro: carteira em risco × recuperada (p�
 import potencial  # módulo puro: potencial de positivação (dinheiro na mesa, camada b)
 import performance_comercial  # módulo puro: nota 0–10 por vendedor (página /performance)
 import plano_cliente as plano  # módulo puro: plano de ação por cliente (CRM leve, 29/09/2026)
+import tratativas as trat  # módulo puro: o histórico das tratativas para o líder (Multpel 26/11; Sollis 09/12/2026)
 
 # Códigos que não são vendedor de verdade (transferência, técnico) e saem das listas de vendedor.
 # Era fixo {999, 900, 4, 272} — os códigos da Multpel; noutro cliente esses códigos são vendedores de verdade. Vem do .env.
@@ -4708,6 +4709,155 @@ def api_plano_resumo():
     return jsonify({'ok': True, 'resumos': {str(c['codcli']): res.get(c['codcli']) or vazio for c in clientes}})
 
 
+# ═════════════ Tratativas — o histórico do CRM leve para o líder (26/11/2026) ═════════════
+# Regras em tratativas.py. Fonte: `cliente_plano` (o que foi feito) × `_carregar_compras_dia` (o que
+# o cliente comprou — a MESMA base da Recuperação, então "comprou" quer dizer a mesma coisa nas duas).
+_TRAT_MEMO = {'chave': None, 'idx': None}
+
+
+def _trat_registros(codcli=None):
+    """Todos os registros (inclusive excluídos) com o papel e o RCA de quem registrou."""
+    conn = _plano_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT p.id, p.codcli, p.data_acao, p.status, p.descricao, p.autor_id, p.autor_nome,
+                                  p.criado_em, p.excluido_em, p.excluido_por, u.role, u.codusur
+                             FROM cliente_plano p LEFT JOIN multpel_users u ON u.id = p.autor_id
+                            WHERE (%s::int IS NULL OR p.codcli = %s)""", (codcli, codcli))
+            cols = ('id', 'codcli', 'data_acao', 'status', 'descricao', 'autor_id', 'autor_nome',
+                    'criado_em', 'excluido_em', 'excluido_por', 'autor_role', 'autor_codusur')
+            return [dict(zip(cols, row)) for row in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def _trat_compras_idx():
+    """Compras por cliente × dia, indexadas uma vez por processo enquanto a base não muda."""
+    compras = _carregar_compras_dia()
+    chave = (len(compras), tuple(compras[-1]) if compras else None)
+    if _TRAT_MEMO['chave'] != chave:
+        _TRAT_MEMO['idx'] = trat.indexar_compras(compras)
+        _TRAT_MEMO['chave'] = chave
+    return _TRAT_MEMO['idx']
+
+
+def _trat_escopo():
+    """None = tudo (admin/viewer); senão o conjunto de clientes da carteira do usuário."""
+    if session.get('role') in ('admin', 'viewer'):
+        return None
+    return {c['codcli'] for c in _carteira_no_escopo() if c.get('codcli') is not None}
+
+
+def _trat_cli_map():
+    return {c['codcli']: c for c in _carregar_carteira_full() if c.get('codcli') is not None}
+
+
+def _trat_reg_json(r, cli):
+    c = cli.get(r['codcli']) or {}
+    return {'id': r['id'], 'codcli': r['codcli'], 'cliente': c.get('cliente') or f"Cliente {r['codcli']}",
+            'vendedor_atual': c.get('vendedor'), 'status': r['status'],
+            'rotulo': plano.ROTULO.get(r['status'], r['status']), 'dia': r['dia'].isoformat(),
+            'data_acao': str(r.get('data_acao') or '')[:10], 'autor': r.get('autor_nome') or '—',
+            'descricao': r.get('descricao') or '', 'faixa': r.get('faixa'),
+            'dias_sem_compra': r.get('dias_sem_compra'),
+            'comprou': r.get('comprou') if r.get('janela_ok') else None}
+
+
+@app.route('/tratativas')
+@login_required
+def tratativas_page():
+    return send_from_directory('.', 'tratativas.html')
+
+
+@app.route('/api/tratativas')
+@login_required
+def api_tratativas():
+    """Painel das tratativas. ?dias=30|60|90|0 (0 = desde o 1º registro) · ?supervisor= (time do
+    cliente, carteira atual) · ?autor= (id de quem registrou). Escopo: o da carteira do usuário."""
+    from datetime import date
+    try:
+        dias = int(request.args.get('dias', trat.PERIODO_PADRAO))
+    except (TypeError, ValueError):
+        dias = trat.PERIODO_PADRAO
+    dias = dias if dias in trat.PERIODOS else trat.PERIODO_PADRAO
+    hoje = _hoje_ref()
+    try:
+        todos = _trat_registros()
+    except Exception as e:                                     # noqa: BLE001
+        return jsonify({'ok': False, 'error': f'Banco das tratativas indisponível ({e})'}), 503
+    escopo = _trat_escopo()
+    cli = _trat_cli_map()
+    if escopo is not None:
+        todos = [r for r in todos if r['codcli'] in escopo]
+    excluidos = [r for r in todos if r.get('excluido_em')]
+    validos = trat.deduplicar([r for r in todos if not r.get('excluido_em')])
+    # opções dos filtros saem ANTES do recorte por time/pessoa (senão o filtro esconde as outras opções)
+    sups = _carregar_supervisores_map()
+    times = sorted({(cli.get(r['codcli']) or {}).get('codsupervisor') for r in validos} - {None}, key=str)
+    opcoes = {'times': [{'cod': t, 'nome': (sups.get(str(t)) or {}).get('nome') or f'Time {t}'} for t in times],
+              'autores': sorted(({'id': r['autor_id'], 'nome': r.get('autor_nome') or '—'}
+                                 for r in {r['autor_id']: r for r in validos if r.get('autor_id') is not None}.values()),
+                                key=lambda a: a['nome'])}
+    sup = request.args.get('supervisor')
+    if sup not in (None, ''):
+        validos = [r for r in validos if str((cli.get(r['codcli']) or {}).get('codsupervisor')) == str(sup)]
+    autor = request.args.get('autor')
+    if autor not in (None, ''):
+        validos = [r for r in validos if str(r.get('autor_id')) == str(autor)]
+    idx = _trat_compras_idx()
+    trat.enriquecer(validos, idx, hoje)
+    for r in excluidos:
+        r['dia'] = trat.dia_local(r['criado_em'])
+    inicio = (hoje - timedelta(days=dias)) if dias else date.min
+    periodo = [r for r in validos if r['dia'] > inicio]
+    res = trat.resumo(periodo, validos, idx, hoje)
+    res['kpis']['excluidos'] = sum(1 for r in excluidos if r['dia'] > inicio)
+    feed = sorted(periodo, key=lambda r: (r['criado_em'], r['id']), reverse=True)[:200]
+    return jsonify({
+        'ok': True, 'hoje': hoje.isoformat(), 'dias': dias,
+        'inicio': (inicio.isoformat() if dias else (min((r['dia'] for r in validos), default=hoje)).isoformat()),
+        'janela': trat.JANELA_CONV, 'prazo_faturar': trat.PRAZO_FATURAR, 'faixas': list(trat.FAIXAS),
+        'status_opcoes': [{'codigo': s, 'rotulo': r} for s, r in plano.STATUS], 'acoes': list(trat.ACOES),
+        'opcoes': opcoes, 'kpis': res['kpis'], 'conversao': res['conversao'], 'status': res['status'],
+        'autores': res['autores'], 'semanas': res['semanas'],
+        'retornos_pendentes': [{**_trat_reg_json(x['reg'], cli), 'marcado': x['marcado'].isoformat(),
+                                'dias_atraso': x['dias_atraso']} for x in res['retornos_pendentes']],
+        'transferencias_pendentes': [{**_trat_reg_json(x['reg'], cli), 'vezes': x['n'], 'dias': x['dias']}
+                                     for x in res['transferencias_pendentes']],
+        'feed': [_trat_reg_json(r, cli) for r in feed],
+    })
+
+
+@app.route('/api/tratativas/cliente/<int:codcli>')
+@login_required
+def api_tratativas_cliente(codcli):
+    """Linha do tempo de UM cliente: tratativas + notas dos últimos 12 meses + trocas de vendedor.
+    Fora do escopo → 404 (não revela o cliente). Tratativa excluída só aparece para o admin."""
+    c = _plano_cliente_no_escopo(codcli)
+    if c is None:
+        return jsonify({'ok': False, 'error': 'Cliente não encontrado na sua carteira'}), 404
+    hoje = _hoje_ref()
+    regs = _trat_registros(codcli)
+    hist = []
+    try:
+        conn = get_db()
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute(_CARTEIRA_FOTO_DDL)
+                cur.execute("SELECT anomes, codusur FROM carteira_foto WHERE codcli = %s ORDER BY anomes", (codcli,))
+                hist = cur.fetchall()
+        finally:
+            conn.close()
+    except Exception as e:                                     # noqa: BLE001
+        print(f'[tratativas] carteira_foto indisponível ({e}).')
+    nomes = {k: v.get('nome') for k, v in (_carregar_vendedores_map() or {}).items()}
+    ev = trat.linha_do_tempo(regs, _trat_compras_idx(), codcli, hist, nomes, hoje - timedelta(days=365),
+                             mostrar_excluidos=session.get('role') == 'admin')
+    return jsonify({'ok': True, 'codcli': codcli, 'cliente': c.get('cliente'), 'vendedor': c.get('vendedor'),
+                    'ultima_compra': c.get('ultima_compra'), 'recencia_dias': c.get('recencia_dias'),
+                    'ciclo': c.get('ciclo_pessoal'), 'venda_12m': c.get('venda_12m'), 'eventos': ev})
+
+
 @app.route('/api/carteira/cliente/<int:codcli>/produtos')
 @login_required
 def api_carteira_cliente_produtos(codcli):
@@ -5099,7 +5249,7 @@ def _gerar_pdf_proximo_pedido(filtrados, filtros_resumo=''):
     story.append(Spacer(1, 0.3*cm))
 
     STATUS_PT = {'ok': 'No prazo', 'normal': 'Normal', 'atencao': 'Atenção', 'urgente': 'Urgente'}
-    header = ['Cliente', 'Cidade/UF', 'Telefone', 'Últ.compra', 'Ciclo', 'Previsão', 'Atraso', 'Status', 'Venda 12m', 'Rec. perdida acum.']
+    header = ['Cliente', 'Vendedor', 'Cidade/UF', 'Telefone', 'Últ.compra', 'Ciclo', 'Previsão', 'Atraso', 'Status', 'Venda 12m', 'Rec. perdida acum.']
     data = [header]
     for c in filtrados:
         venda = c.get('venda_12m') or 0
@@ -5107,8 +5257,9 @@ def _gerar_pdf_proximo_pedido(filtrados, filtros_resumo=''):
         da = c.get('dias_atraso')
         atraso_txt = 'hoje' if da == 0 else (f"{da}d" if da is not None else '—')
         data.append([
-            (c.get('cliente') or '')[:38],
-            f"{(c.get('cidade') or '')[:16]}/{c.get('uf') or ''}",
+            (c.get('cliente') or '')[:34],
+            (c.get('vendedor') or '—')[:18],
+            f"{(c.get('cidade') or '')[:14]}/{c.get('uf') or ''}",
             c.get('telefone') or '—',
             c.get('ultima_compra') or '—',
             f"{c.get('ciclo_pessoal') or ''}d",
@@ -5118,7 +5269,7 @@ def _gerar_pdf_proximo_pedido(filtrados, filtros_resumo=''):
             f"R$ {venda:,.0f}".replace(',', '.'),
             f"R$ {risco:,.0f}".replace(',', '.'),
         ])
-    tbl = Table(data, repeatRows=1, colWidths=[5.6*cm, 3*cm, 2.9*cm, 2*cm, 1.2*cm, 2*cm, 1.5*cm, 1.9*cm, 2.3*cm, 2.4*cm])
+    tbl = Table(data, repeatRows=1, colWidths=[5.0*cm, 2.6*cm, 2.7*cm, 2.7*cm, 2*cm, 1.1*cm, 2*cm, 1.4*cm, 1.8*cm, 2.2*cm, 2.4*cm])
     tbl.setStyle(TableStyle([
         ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#1e293b')),
         ('TEXTCOLOR',  (0,0), (-1,0), colors.white),
@@ -5215,12 +5366,12 @@ def api_carteira_proximo_pedido_csv():
     args.setdefault('dir', 'desc')
     rows = _filtrar_carteira(elegiveis, args)['rows']
 
-    head = ['CodCli', 'Cliente', 'Cidade', 'UF', 'Telefone', 'UltimaCompra', 'Ciclo',
+    head = ['CodCli', 'Cliente', 'Vendedor', 'Cidade', 'UF', 'Telefone', 'UltimaCompra', 'Ciclo',
             'Previsao', 'DiasAtraso', 'Status', 'Venda12m', 'ReceitaEmRisco']
     linhas = [CSV_PREAMBULO + _csv_linha(head).rstrip('\n')]
     for c in rows:
         linhas.append(_csv_linha([
-            c.get('codcli'), c.get('cliente'), c.get('cidade'), c.get('uf'), c.get('telefone'),
+            c.get('codcli'), c.get('cliente'), c.get('vendedor'), c.get('cidade'), c.get('uf'), c.get('telefone'),
             c.get('ultima_compra'), c.get('ciclo_pessoal'), c.get('proximo_pedido_previsto'),
             c.get('dias_atraso'), c.get('status_personalizada'),
             c.get('venda_12m') or 0, c.get('receita_perdida_proj') or 0,
@@ -9469,8 +9620,8 @@ def api_abc():
              'base': 'venda líquida · quem vendeu (CODSUPERVISOR/CODUSUR do faturamento)',
              'margem': 'lucro total ÷ venda líquida (ponderada no período)'}
     if cli is not None:
-        regua['cliente'] = ('curva do cliente: concentração do que ele compra de você no período, '
-                            'não Pareto estatístico — poucos itens é o normal aqui')
+        regua['cliente'] = ('curva DO CLIENTE: concentração do que ele compra de você no período — a classe '
+                            'é dentro das compras dele (o mesmo produto pode ser A na empresa e C aqui)')
     return jsonify({
         'ok': True,
         'escopo': _abc_escopo_nome(),
@@ -9619,7 +9770,7 @@ def api_abc_produto(codprod):
     sup = _abc_supervisores_filtro()
     cli = _abc_cliente_filtro()      # o drawer segue o cliente da tabela — senão são dois universos
     periodo = _abc_periodo()
-    key = cache_key_for_user('abc:produto', {'v': 3, 'cod': codprod, 'supervisor': _sup_cache_key(sup),
+    key = cache_key_for_user('abc:produto', {'v': 4, 'cod': codprod, 'supervisor': _sup_cache_key(sup),
                                              'vendedor': vend if vend is not None else '-',
                                              'codcli': cli if cli is not None else '-',
                                              'periodo': periodo})
@@ -9633,7 +9784,9 @@ def api_abc_produto(codprod):
         d = provider_sql.abc_produto_detalhe(codprod, _rbac_sql(), supervisores=sup, vendedor=vend,
                                              periodo=periodo, codcli=cli)
         serie_raw, vend_raw = d['serie'], d['vendedores']
+        cli_raw, n_cli = d.get('clientes') or [], d.get('n_clientes') or 0
     else:
+        cli_raw, n_cli = [], 0   # top clientes só no modo banco (a Sollis)
         frag = _abc_escopo_frag()
         base_serie = (f"FATURAMENTO_VENDAS[CODPROD] = {int(codprod)} && "
                       f"FATURAMENTO_VENDAS[DTSAIDA] >= EDATE(TODAY(), -{curva_abc.MESES}){frag}")
@@ -9683,8 +9836,13 @@ FILTER(
         v['pct'] = round(v['venda'] / total_v * 100, 1) if total_v else 0.0
 
     item = next((r for r in _abc_full() if r['codprod'] == codprod), None)
+    tot_item = (item or {}).get('venda') or sum(c['Venda'] for c in cli_raw) or 0
+    clientes = [{'codcli': c['CODCLI'], 'cliente': c['Cliente'], 'venda': round(c['Venda'], 2), 'qt': round(c['Qt'], 1),
+                 'ultima': c['Ultima'], 'pct': round(c['Venda'] / tot_item * 100, 1) if tot_item else 0.0}
+                for c in cli_raw]
     resp = {'ok': True, 'codprod': codprod, 'item': item, 'escopo': _abc_escopo_nome(),
-            'periodo': _abc_periodo_info(periodo), 'serie': serie, 'vendedores': vendedores}
+            'periodo': _abc_periodo_info(periodo), 'serie': serie, 'vendedores': vendedores,
+            'clientes': clientes, 'n_clientes': n_cli}
     _cache_set(key, resp, 'dax_agregado')
     return jsonify(resp)
 
@@ -11147,7 +11305,7 @@ def api_admin_registro():
                        coalesce(CASE WHEN depois = 0 THEN '0' ELSE rtrim(rtrim(depois::text, '0'), '.') END, 'padrão da tabela') depois
                      FROM meta_mensal_hist
                      UNION ALL
-                     SELECT em, usuario_nome, codusur::text || '|#' || indicador,
+                     SELECT em, usuario_nome, codusur::text || '|#' || indicador || '@' || codfilial::text,
                        'Meta de ' || substr(anomes::text, 5, 2) || '/' || substr(anomes::text, 1, 4),
                        coalesce(rtrim(rtrim(antes::text, '0'), '.'), 'sem meta'), coalesce(rtrim(rtrim(depois::text, '0'), '.'), 'sem meta')
                      FROM meta_indicador_hist) m WHERE em::date BETWEEN %s AND %s""",
@@ -11222,7 +11380,12 @@ def api_admin_registro():
             alvo = f"{vnomes.get(alvo) or 'vendedor'} (cód. {alvo})"
         if ar == 'metas':
             cu, cp = (alvo or '|').split('|', 1)
+            emp_m = ''
+            if cp.startswith('#') and '@' in cp:          # meta por indicador: '#venda@1' (0 = sem empresa)
+                cp, f = cp.split('@', 1)
+                emp_m = ' · ' + ((_empresas_validas() or {}).get(int(f)) or f'empresa {f}') if f.isdigit() and int(f) else ' · sem empresa'
             item = _IND_META.get(cp) if cp.startswith('#') else (pnomes.get(cp) or 'produto ' + cp)
+            item = (item or cp) + emp_m
             alvo = f"{vnomes.get(cu) or 'vendedor ' + cu} · {item or cp}"
         if ar == 'cadastro':
             oque = cad_mod.ROTULOS.get(oque, oque)
@@ -11448,8 +11611,10 @@ def _meses_meta(ref):
     return sorted(set(meses) | {prox, atual}, reverse=True)[:19]
 
 
-def _agregar_indicadores(cur, ini, fim, duplas, por_mes=False):
-    """{(anomes|None, codusur): {'venda', 'cli': set, 'mix': set, 'dia': {data: venda}}} no intervalo."""
+def _agregar_indicadores(cur, ini, fim, duplas, por_mes=False, por_empresa=False):
+    """{(anomes|None, codusur[, codfilial]): {'venda', 'cli': set, 'mix': set, 'dia': {data: venda}}} no intervalo.
+    Clientes e mix guardam (empresa, código): nas DUAS empresas, cliente que compra das duas conta nas duas
+    (positivação por empresa) — a mesma régua da meta, que nas duas é a soma das metas de cada empresa."""
     from collections import defaultdict
     cur.execute(f"""SELECT dtsaida, codusur, codfilial, numnota, codcli, codprod, {provider_sql.VB}
                     FROM faturamento_vendas WHERE dtsaida BETWEEN %s AND %s AND codoper = 'S'
@@ -11459,15 +11624,25 @@ def _agregar_indicadores(cur, ini, fim, duplas, por_mes=False):
     out = defaultdict(lambda: {'venda': 0.0, 'cli': set(), 'mix': set(), 'dia': defaultdict(float)})
     for dt, cu, fil, nn, cc, cp, v in linhas:
         alvo = cu
+        f = str(fil or '').strip()
         if cu in duplas:   # carteira compartilhada: conta para quem tirou o pedido (nota do pedido faturado)
-            t = tomador.get((str(fil or '').strip(), str(nn)))
+            t = tomador.get((f, str(nn)))
             alvo = t if t in duplas[cu] else cu
-        a = out[(dt.year * 100 + dt.month if por_mes else None, alvo)]
+        chave = (dt.year * 100 + dt.month if por_mes else None, alvo)
+        if por_empresa:
+            chave += (int(f) if f.isdigit() else 0,)
+        a = out[chave]
         a['venda'] += float(v or 0)
-        a['cli'].add(cc)
-        a['mix'].add(cp)
+        a['cli'].add((f, cc))
+        a['mix'].add((f, cp))
         a['dia'][dt.isoformat()] += float(v or 0)
     return out
+
+
+def _empresas_meta():
+    """[{codfilial, nome}] das empresas da base (Sollis, Active) — as colunas do editor de metas."""
+    emp = _empresas_validas() or {1: 'Empresa 1'}
+    return [{'codfilial': k, 'nome': v} for k, v in sorted(emp.items())]
 
 
 @app.route('/api/metas/indicadores')
@@ -11486,17 +11661,25 @@ def api_metas_indicadores():
         return jsonify({'ok': False, 'error': 'Vendedor inválido'}), 400
     if vend_f is not None and not pode_acessar_vendedor(vend_f):
         return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
+    emp = _empresa_req()                        # filtro de empresa do painel: a meta é a DAQUELA empresa
     c = _db_app()
     try:
         fora_meta = equipe_mod.fora_da_meta(c)
-        metas_m = equipe_mod.metas_indicadores(c, anomes)
+        metas_raw = equipe_mod.metas_indicadores(c, anomes)
     finally:
         c.close()
+    metas_m = {cu: equipe_mod.meta_no_escopo(mt, emp) for cu, mt in metas_raw.items()}
+    sem_empresa = sum(1 for mt in metas_raw.values() if 0 in mt)
     vmap = _carregar_vendedores_map() or {}
     with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
         dm, dd, dr = _dias_meta(cur, ini, fim, ref)
         universo, duplas = _universo_meta(cur, fora_meta)
         agg = _agregar_indicadores(cur, ini, fim, duplas)
+        cur.execute("SELECT codusur FROM pcusuari WHERE coalesce(bloqueio, 'N') <> 'S'")
+        ativos = {v for (v,) in cur.fetchall()} - set(VENDEDORES_TECNICOS) - set(duplas)
+    # vendedor com meta nesta empresa entra mesmo sem cliente dela na carteira (senão a meta some da soma)
+    com_meta = {cu for cu, mt in metas_m.items() if any(mt.get(i) for i in equipe_mod.INDICADORES)}
+    universo = sorted(set(universo) | ((com_meta & ativos) - fora_meta))
     sups = _session_supervisores() if session.get('role') == 'supervisor' else None
     if vend_f is not None:
         escopo = [vend_f]
@@ -11531,11 +11714,14 @@ def api_metas_indicadores():
     fora = None
     if vend_f is None and not sups and not _eh_vendedor():
         fora = round(sum(a['venda'] for (_, cu), a in agg.items()) - venda_t, 2)
+    empresas = _empresas_meta()
     return jsonify({
         'ok': True, 'anomes': anomes, 'meses': _meses_meta(ref), 'codusur': vend_f,
         'vendedor_nome': (vmap.get(str(vend_f)) or {}).get('nome') if vend_f else None,
         'vendedores_opcoes': [{'codusur': cu, 'nome': (vmap.get(str(cu)) or {}).get('nome') or f'Vendedor {cu}'} for cu in universo]
         if not _eh_vendedor() else [],
+        'empresa': ({'codfilial': emp, 'nome': _empresas_validas().get(emp)} if emp else None),
+        'empresas': empresas, 'metas_sem_empresa': sem_empresa if not emp else 0,
         'dias': {'mes': dm, 'decorridos': dd, 'restantes': dr}, 'vendas_ate': ref.isoformat(),
         'tem_meta': any(l['tem_meta'] for l in linhas), 'total': total, 'vendedores': linhas,
         'venda_fora_da_meta': fora, 'serie': [{'data': d, 'venda': round(v, 2)} for d, v in sorted(dia.items())],
@@ -11545,7 +11731,8 @@ def api_metas_indicadores():
 @app.route('/api/admin/metas/indicadores')
 @admin_required
 def api_admin_metas_indicadores():
-    """Editor: vendedores que recebem meta, a meta de cada indicador no mês e a venda realizada."""
+    """Editor: vendedores que recebem meta e, POR EMPRESA, a meta de cada indicador no mês e a venda realizada.
+    `sem_empresa`: meta lançada antes da divisão por empresa (o editor mostra e troca ao salvar)."""
     m = _mes_req_meta()
     if not m:
         return jsonify({'ok': False, 'error': 'Mês inválido'}), 400
@@ -11556,28 +11743,45 @@ def api_admin_metas_indicadores():
         metas_m = equipe_mod.metas_indicadores(c, anomes)
     finally:
         c.close()
+    empresas = _empresas_meta()
     vmap = _carregar_vendedores_map() or {}
     with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
         universo, duplas = _universo_meta(cur, fora_meta)
-        agg = _agregar_indicadores(cur, ini, fim, duplas)
-    vend = [{'codusur': cu, 'nome': (vmap.get(str(cu)) or {}).get('nome') or f'Vendedor {cu}',
-             **{i: (metas_m.get(cu) or {}).get(i) for i in equipe_mod.INDICADORES},
-             'venda_real': round(agg[(None, cu)]['venda'], 2) if (None, cu) in agg else 0.0} for cu in universo]
-    vend.sort(key=lambda x: (-x['venda_real'], x['nome']))
-    return jsonify({'ok': True, 'anomes': anomes, 'vendedores': vend})
+        agg = _agregar_indicadores(cur, ini, fim, duplas, por_empresa=True)
+    vazio = {i: None for i in equipe_mod.INDICADORES}
+    vend = []
+    for cu in universo:
+        mt = metas_m.get(cu) or {}
+        vend.append({'codusur': cu, 'nome': (vmap.get(str(cu)) or {}).get('nome') or f'Vendedor {cu}',
+                     'metas': {str(e['codfilial']): dict(mt.get(e['codfilial']) or vazio) for e in empresas},
+                     'venda_real': {str(e['codfilial']): round(agg[(None, cu, e['codfilial'])]['venda'], 2)
+                                    if (None, cu, e['codfilial']) in agg else 0.0 for e in empresas},
+                     'sem_empresa': mt.get(0)})
+    vend.sort(key=lambda x: (-sum(x['venda_real'].values()), x['nome']))
+    return jsonify({'ok': True, 'anomes': anomes, 'empresas': empresas, 'vendedores': vend,
+                    'metas_sem_empresa': sum(1 for v in vend if v['sem_empresa'])})
 
 
 @app.route('/api/admin/metas/indicadores', methods=['PUT'])
 @admin_required
 def api_admin_metas_indicadores_salvar():
+    """{anomes, metas: [{codusur, codfilial, venda, clientes, mix}]} — o editor manda as duas empresas.
+    As metas antigas, sem empresa, do mês são trocadas pelas por empresa (o editor avisa antes)."""
     body = request.get_json() or {}
     anomes = _anomes_req()
     itens = body.get('metas')
-    if not anomes or not isinstance(itens, list) or len(itens) > 1000:
+    if not anomes or not isinstance(itens, list) or len(itens) > 3000:
         return jsonify({'ok': False, 'error': 'Metas inválidas'}), 400
+    validas = set(_empresas_validas() or {1: ''})
+    for it in itens:
+        try:
+            if int((it or {}).get('codfilial') or 0) not in validas:
+                return jsonify({'ok': False, 'error': 'Empresa da meta inválida'}), 400
+        except (TypeError, ValueError, AttributeError):
+            return jsonify({'ok': False, 'error': 'Metas inválidas'}), 400
     c = _db_app()
     try:
-        n = equipe_mod.salvar_metas_indicadores(c, anomes, itens, _usuario_evento())
+        n = equipe_mod.salvar_metas_indicadores(c, anomes, itens, _usuario_evento(), limpar_sem_empresa=True)
     except (KeyError, TypeError, ValueError) as e:
         return jsonify({'ok': False, 'error': str(e) if isinstance(e, ValueError) else 'Metas inválidas'}), 400
     finally:
@@ -11588,8 +11792,9 @@ def api_admin_metas_indicadores_salvar():
 @app.route('/api/admin/metas/indicadores/sugestao')
 @admin_required
 def api_admin_metas_indicadores_sugestao():
-    """Sugestão para todos os vendedores: média dos 3 meses anteriores ou o mesmo mês do ano anterior,
-    × (1 + crescimento). Ponto de partida — o admin ajusta e salva."""
+    """Sugestão para todos os vendedores, POR EMPRESA: média dos 3 meses anteriores ou o mesmo mês do ano
+    anterior na empresa, × (1 + crescimento). Ponto de partida — o admin ajusta e salva.
+    {'sugestao': {codfilial: {codusur: {venda, clientes, mix}}}}"""
     from datetime import date as _date
     m = _mes_req_meta()
     if not m:
@@ -11605,24 +11810,30 @@ def api_admin_metas_indicadores_sugestao():
         fora_meta = equipe_mod.fora_da_meta(c)
     finally:
         c.close()
+    empresas = _empresas_meta()
     with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
         universo, duplas = _universo_meta(cur, fora_meta)
-        agg = _agregar_indicadores(cur, _date(ini.year - 1, ini.month, 1), ini - timedelta(days=1), duplas, por_mes=True)
+        agg = _agregar_indicadores(cur, _date(ini.year - 1, ini.month, 1), ini - timedelta(days=1), duplas,
+                                   por_mes=True, por_empresa=True)
     ano, mes = divmod(anomes, 100)
     # mês sem venda do vendedor conta como ZERO (senão a média de 3 meses usava só os meses com venda)
     meses = [(ano - 1 + (mes - 1 + k) // 12) * 100 + (mes - 1 + k) % 12 + 1 for k in range(12)]
     zero = {'venda': 0.0, 'cli': (), 'mix': ()}
     sug = {}
-    for cu in universo:
-        h = {am: agg.get((am, cu), zero) for am in meses}
-        sug[cu] = {'venda': metas_mod.sugerir({am: a['venda'] for am, a in h.items()}, ano, mes, metodo, cresc),
-                   'clientes': metas_mod.sugerir({am: len(a['cli']) for am, a in h.items()}, ano, mes, metodo, cresc),
-                   'mix': metas_mod.sugerir({am: len(a['mix']) for am, a in h.items()}, ano, mes, metodo, cresc)}
-        for i in ('clientes', 'mix'):
-            if sug[cu][i] is not None:
-                sug[cu][i] = int(round(sug[cu][i]))
+    for e in empresas:
+        fil = e['codfilial']
+        por = sug.setdefault(str(fil), {})
+        for cu in universo:
+            h = {am: agg.get((am, cu, fil), zero) for am in meses}
+            s = {'venda': metas_mod.sugerir({am: a['venda'] for am, a in h.items()}, ano, mes, metodo, cresc),
+                 'clientes': metas_mod.sugerir({am: len(a['cli']) for am, a in h.items()}, ano, mes, metodo, cresc),
+                 'mix': metas_mod.sugerir({am: len(a['mix']) for am, a in h.items()}, ano, mes, metodo, cresc)}
+            for i in ('clientes', 'mix'):
+                if s[i] is not None:
+                    s[i] = int(round(s[i]))
+            por[str(cu)] = s
     return jsonify({'ok': True, 'anomes': anomes, 'metodo': metodo, 'crescimento': cresc,
-                    'sugestao': {str(k): v for k, v in sug.items()}})
+                    'empresas': empresas, 'sugestao': sug})
 
 
 # ══════════════════════════ Equipe e metas (/admin/equipe, só admin) ══════════════════════════

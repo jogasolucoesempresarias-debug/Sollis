@@ -559,6 +559,7 @@ function renderTabela() {
 function exportar(fmt) { window.location.href = `/api/abc/${fmt}?x=1${_scopeQS()}${filtroQS()}`; }
 
 // ── drawer: o item no time ──
+const _escH = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 async function abrirProduto(codprod) {
   const item = _rows.find(r => r.codprod === codprod);
   document.getElementById('d_titulo').textContent = item ? item.descricao : 'Produto ' + codprod;
@@ -587,6 +588,12 @@ async function abrirProduto(codprod) {
           <div><div style="font-weight:600;">${v.nome}</div><div class="cod">${v.codusur} · ${NUM.format(v.qt)} un</div></div>
           <div class="num" style="font-family:'JetBrains Mono',monospace;text-align:right;">${BRL.format(v.venda)}<div style="font-size:0.7rem;color:var(--text-dim);">${PCT1(v.pct)}</div></div>
         </div>`).join('') : '<div style="color:var(--text-dim);font-size:0.8rem;">Sem venda no escopo.</div>'}
+      ${_cliSel ? '' : `<h4>Top ${Math.min(10, (d.clientes || []).length)} clientes deste item (${per.rotulo})${d.n_clientes ? ` · de ${NUM.format(d.n_clientes)} que compraram` : ''}</h4>
+      ${(d.clientes || []).length ? d.clientes.map((c, i) => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 4px;border-bottom:1px solid var(--border);font-size:0.8rem;">
+          <div style="min-width:0;"><div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${i + 1}. ${_escH(c.cliente)}</div><div class="cod">cod ${c.codcli} · ${NUM.format(c.qt)} un${c.ultima ? ' · última ' + c.ultima.split('-').reverse().join('/') : ''}</div></div>
+          <div class="num" style="font-family:'JetBrains Mono',monospace;text-align:right;white-space:nowrap;">${BRL.format(c.venda)}<div style="font-size:0.7rem;color:var(--text-dim);">${PCT1(c.pct)}</div></div>
+        </div>`).join('') : '<div style="color:var(--text-dim);font-size:0.8rem;">Sem venda no escopo.</div>'}`}
       <div style="margin-top:14px;"><a class="btn-sm" href="/radar?produto=${codprod}">Ver no Radar (clientes que pararam) →</a></div>`;
   } catch (e) {
     document.getElementById('d_body').innerHTML = '<div style="color:var(--red)">Erro ao carregar o item.</div>';

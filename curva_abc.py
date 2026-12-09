@@ -60,7 +60,10 @@ def classificar(itens, chave='venda', corte_a=CORTE_A, corte_b=CORTE_B):
     `pct_acum`, `classe` e `margem` (% — a partir de `lucro`, se o item tiver). Não muta a entrada.
     Venda ≤ 0 → classe C, pct 0.
 
-    Fronteira INCLUSIVA (`<=`), igual ao Compras: o item que pousa exatamente em 80% ainda é A."""
+    Fronteira INCLUSIVA (`<=`), igual ao Compras: o item que pousa exatamente em 80% ainda é A.
+    O MAIOR item (1º com venda > 0) é sempre A — Sollis 09/12/2026: com um cliente só comprando 1 produto,
+    o Pareto puro punha os 100% da compra dele em C ("cauda"), leitura absurda. Na empresa inteira nada muda
+    (o maior item não passa de 80% sozinho)."""
     ordenados = sorted((dict(i) for i in itens), key=lambda x: x.get(chave) or 0, reverse=True)
     total = sum(v for v in (i.get(chave) or 0 for i in ordenados) if v > 0)
     acum = 0.0
@@ -70,7 +73,7 @@ def classificar(itens, chave='venda', corte_a=CORTE_A, corte_b=CORTE_B):
             acum += v
             pct = v / total * 100
             pct_acum = acum / total * 100
-            classe = 'A' if pct_acum <= corte_a else ('B' if pct_acum <= corte_b else 'C')
+            classe = 'A' if (pct_acum <= corte_a or acum == v) else ('B' if pct_acum <= corte_b else 'C')
         else:
             pct, pct_acum, classe = 0.0, (acum / total * 100 if total > 0 else 0.0), 'C'
         it['rank'] = n
