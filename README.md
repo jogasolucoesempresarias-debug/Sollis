@@ -38,7 +38,8 @@ Desenvolvida pela JOGA Soluções Empresariais. Marca na tela: **JOGA Analytics*
 
 Pronto e testado em ambiente local (dezembro/2026), ainda **não publicado** no servidor:
 
-- análises comerciais lendo a planilha de controle de vendas da Sollis (histórico) e o cadastro do Athenas;
+- análises comerciais com a **venda das notas do ERP Athenas** (desde 11/12/2026; antes vinha da planilha "Controle de Vendas"),
+  o dono de cada cliente e a divisão de cada produto (vieram da planilha e ficam no banco) e o cadastro do Athenas;
 - carga do Athenas a partir de uma **cópia** do banco Firebird (notas, itens, clientes, produtos), com
   vínculo aos códigos da plataforma e sincronia do cliente novo;
 - app do vendedor (PWA) com pedido, fila sem sinal, edição/cancelamento, cadastro pelo CNPJ e **plano de ação** do cliente (o mesmo do painel: "+ Plano" na lista de hoje, em Clientes e na ficha; precisa de sinal para gravar);
@@ -227,7 +228,29 @@ Regras do vendedor no `de_para.json` (fora do git):
   (sem contar a venda duas vezes).
 | Tabela de preços | `python -I -X utf8 carga/tabela_precos.py <precos.json> [--aplicar]` | Carga da `preco_tabela` pelo mesmo caminho da tela (só o que mudou, com registro "Carga da tabela de preços"); código local de produto sem venda é estável; não desativa nada |
 | Athenas — exportar | `python -I -X utf8 carga/athenas.py exportar <copia.fdb> <empresa> <pasta>` | Lê a **cópia** do banco com o isql do Firebird 5 (contêiner) |
-| Athenas — carregar | `python -I -X utf8 carga/athenas.py carregar <pasta> <regras.json> [--aplicar]` | Grava `athenas_*`, preenche cidade/UF/telefone dos clientes e roda a sincronia do cliente novo |
+| Athenas — carregar | `python -I -X utf8 carga/athenas.py carregar <pasta> <regras.json> [--aplicar]` | Grava `athenas_*`, preenche cidade/UF/telefone dos clientes, roda a sincronia do cliente novo e **refaz a venda das análises pelas notas do ERP** (`VENDAS_FONTE=planilha` desliga) |
+| Conferência da noite | `python -I -X utf8 carga/verificar_noite.py` | Só lê: OK/ALERTA — a carga do Athenas rodou (≤ 30 h), a venda veio do ERP e até que dia, últimos 7 dias por empresa, notas fora, produtos/clientes novos esperando o admin, regras aplicadas. No servidor: `sudo docker exec $(sudo docker ps -q -f name=sollis_sollis-app \| head -1) python -I -X utf8 /app/carga/verificar_noite.py` |
+| Conferência ERP × planilha | `python -I -X utf8 carga/conciliar_vendas_erp.py <saida.xlsx>` | Nota a nota até o último dia da planilha: resumo por mês, diferenças, notas sem número, clientes/produtos novos. O Excel tem dado do cliente (não versionar) |
+
+### Venda pelo ERP (11/12/2026)
+
+`athenas.vendas_do_erp` regrava `faturamento_vendas` com as notas do Athenas: **venda** (tipos de movimento de
+`athenas_regras.json`), **não cancelada** e **emitida** (sem número = rascunho/rejeitada, várias são cópia de uma nota
+emitida; ficam fora e aparecem no resumo), desde 01/2025. Cliente e produto vêm do vínculo da carga (notas em comum com a
+planilha, CNPJ — gravado em `codigo_map` como `doc:<cnpj>` para valer quando a planilha sair); vendedor = **dono do
+cliente** (régua da carteira, com as trocas da plataforma); divisão = a do **produto** (o grupo do Athenas é vazio ou
+numérico). Cliente que só o ERP tem ganha código (`cliente_extra`, dono = Sede até o admin trocar em Cadastros); produto
+que só o ERP tem ganha código (`produto_extra`) e fica em "A CLASSIFICAR" até o admin escolher a divisão em Cadastros.
+Serviço faturado com o nome do mês ("Serviço de tratamento… 05/2025", "Locação de mão de obra…") vai para "Serviços".
+Diferenças conhecidas da planilha: variantes que só a planilha separava (o sufixo "Tq") não existem no ERP — viram o
+produto único; notas de serviço emitidas fora do Athenas não entram.
+
+### Regras do cliente (Cadastros, só admin)
+
+Na ficha do cliente: **Empresa do grupo** (venda para ele é transferência entre Sollis e Active: as linhas saem para
+`faturamento_vendas_interna` e o cliente some de todas as análises; a lista fica no topo de Cadastros para desfazer) e
+**Vendedor por linha de produto** (a venda de uma divisão vai para outro vendedor; o dono não muda). Vale na hora, é
+reaplicado depois de toda carga e da troca de dono (`regras_cliente.py`), e fica no Registro (área Vendedor).
 
 Sem `--aplicar` cada carga só mostra o relatório. A cópia do banco (de madrugada, com checagem de que
 o arquivo não mudou durante a cópia e `gfix`) é feita fora daqui.
@@ -393,8 +416,9 @@ python -X utf8 -m pytest -q
 
 1. **Servidor:** stack de produção + carga noturna do Athenas (cópia do banco de madrugada ou leitura
    direta com usuário só de leitura no Firebird, se liberado).
-2. **Base das análises:** trocar a planilha pelo Athenas como fonte da venda (mais completo; o vendedor
-   viria da carteira e do pedido do app).
+2. **Base das análises:** ~~trocar a planilha pelo Athenas~~ feito em 11/12/2026 (venda pelo ERP). A planilha não é mais
+   necessária: o dono de cada cliente, os vendedores e as divisões já estão na base e mudam pela plataforma (Cadastros,
+   Equipe e metas). Para desligar, comente `PLANILHA_*` no `.env` do servidor (`/opt/sollis/athenas/.env`).
 3. **Filtro Sollis × Active** nas análises.
 4. **Metas:** confirmar com a Sollis se a meta da tabela é por vendedor ou da empresa, e a unidade.
 5. **"Clientes parecidos também levam"** e o Radar pela régua do produto.

@@ -300,6 +300,8 @@ def reaplicar_trocas(ana):
         print(f"equipe da plataforma: {criados} vendedor(es) cadastrado(s) aqui · {bloqueados} desativado(s)")
         mantidas, cairam = carteira_dono.reaplicar(app_c, ana)
         print(f"trocas de vendedor da plataforma: {mantidas} reaplicada(s) · {cairam} já na planilha (caíram)")
+        import regras_cliente   # empresa do grupo / vendedor por divisão, feitas na ficha do cliente
+        print("regras dos clientes (linhas fora, linhas por divisão):", regras_cliente.reaplicar(app_c, ana, depois_da_carga=True))
     finally:
         app_c.close()
 

@@ -14,6 +14,8 @@ só para ler a cópia; o usuário do banco é o SYSDBA do próprio contêiner.
     athenas_cliente   cadastro de quem comprou (CNPJ, contato, cidade…) + o codcli do app
     athenas_produto   cadastro dos produtos vendidos + o codprod do app
     athenas_carga     quando foi a carga e até que data vão os dados
+Depois de carregar, a VENDA DAS ANÁLISES (faturamento_vendas) é refeita pelas notas do ERP (`vendas_do_erp`,
+11/12/2026); da planilha ficam só o dono de cada cliente e a divisão de cada produto. VENDAS_FONTE=planilha desliga.
 O vínculo com os códigos do app (que nasceram da planilha) é feito pelas notas em comum: a mesma
 (empresa, número de NF) na planilha e no Athenas diz qual cliente é qual; o CNPJ estende o vínculo de
 uma empresa para a outra. Produto: dentro de cada nota em comum, itens pareados pelo valor.
@@ -162,7 +164,11 @@ def _chave_nome(s):
 
 def vincular(notas, itens, clientes, produtos, cur):
     """codcli / codprod do app para cada cliente / produto do Athenas, pelas notas em comum."""
-    cur.execute("SELECT codfilial::int, numnota, codcli, codprod, qt, vlvenda FROM faturamento_vendas")
+    # + as vendas para empresa do grupo (regras_cliente tirou da tabela principal): sem elas o cliente perde o vínculo
+    cur.execute("SELECT to_regclass('public.faturamento_vendas_interna')")
+    lado = " UNION ALL SELECT codfilial::int, numnota, codcli, codprod, qt, vlvenda FROM faturamento_vendas_interna" \
+        if cur.fetchone()[0] else ""
+    cur.execute("SELECT codfilial::int, numnota, codcli, codprod, qt, vlvenda FROM faturamento_vendas" + lado)
     pla_cli, pla_itens, pla_valor = {}, defaultdict(list), defaultdict(Decimal)
     for emp, nn, codcli, codprod, qt, vl in cur.fetchall():
         pla_cli[(emp, int(nn))] = codcli
@@ -188,6 +194,7 @@ def vincular(notas, itens, clientes, produtos, cur):
         votos_cli[(n['empresa'], n['codpessoa'])][pla_cli[k]] += 1.0 if bate else 0.01
         # itens: pareia pelo valor (o mais próximo ainda livre)
         livres = list(pla_itens[k])
+        sobra = []
         for it in sorted(itens_nota[(n['empresa'], n['idmaster'])], key=lambda x: -x['valor']):
             if not livres:
                 break
@@ -195,6 +202,12 @@ def vincular(notas, itens, clientes, produtos, cur):
             if abs(livres[j][2] - it['valor']) <= max(Decimal('0.05'), it['valor'] * Decimal('0.01')):
                 votos_prod[(n['empresa'], it['codproduto'])][livres[j][0]] += 1
                 livres.pop(j)
+            else:
+                sobra.append(it)
+        # sobrou UM item de cada lado na mesma nota: é o mesmo produto com valor digitado diferente (voto fraco —
+        # o pareamento pelo valor, quando existe em outra nota, ganha)
+        if len(sobra) == 1 and len(livres) == 1:
+            votos_prod[(n['empresa'], sobra[0]['codproduto'])][livres[0][0]] += 0.5
 
     def parecido(c, codcli):
         from difflib import SequenceMatcher
@@ -237,6 +250,15 @@ def vincular(notas, itens, clientes, produtos, cur):
             c['codcli'] = por_cnpj[c['cnpj']]
     for k, p in produtos.items():
         p['codprod'] = votos_prod[k].most_common(1)[0][0] if votos_prod.get(k) else None
+    # serviço faturado com nome do mês ("Serviço de tratamento… 05/2025", "Locação de mão de obra…") é o produto
+    # "Serviços" das análises — no ERP cada mês vira um cadastro novo
+    cur.execute("SELECT codprod FROM pcprodut WHERE lower(descricao) IN ('serviços', 'servicos') ORDER BY codprod LIMIT 1")
+    r = cur.fetchone()
+    if r:
+        for p in produtos.values():
+            nome = _chave_nome(p.get('nome'))
+            if not p['codprod'] and (nome.startswith('servi') or nome.startswith('loca')):
+                p['codprod'] = r[0]
     for n in notas:
         n['codcli'] = (clientes.get((n['empresa'], n['codpessoa'])) or {}).get('codcli')
 
@@ -364,6 +386,166 @@ def gravar(cur, notas, itens, clientes, produtos):
                  sum(1 for p in produtos.values() if p['codprod'])))
 
 
+# ════════════════ Venda das análises pelo ERP (Sollis, 11/12/2026) ════════════════
+# A venda (faturamento_vendas) passa a vir das notas do Athenas; da planilha fica só o que o ERP não tem: o DONO
+# de cada cliente (aba "Clientes por Vendedor", já em pcclient.codusur1 + trocas feitas na plataforma) e a
+# divisão de cada produto (pcprodut.codepto — o grupo do Athenas é vazio/numérico). Sem a planilha (desligada a partir
+# de 11/12/2026), donos e divisões continuam no banco, mudam pela plataforma, e a carga segue sozinha.
+# Regras: nota de VENDA (tipos de movimento do athenas_regras), não cancelada e EMITIDA (com número — sem número é
+# rascunho/rejeitada; várias são cópia de uma nota emitida). Cliente/produto que o ERP tem e a planilha nunca teve
+# ganha código novo (codigo_map) e volta sozinho depois da carga da planilha (cliente_extra / produto_extra).
+VENDAS_DESDE = date(2025, 1, 1)          # mesma janela da planilha (comparação entre anos começa em 2025)
+DIVISAO_A_CLASSIFICAR = 'A CLASSIFICAR'
+
+DDL_VENDAS = """
+CREATE TABLE IF NOT EXISTS codigo_map (tipo TEXT, chave TEXT, codigo INTEGER, PRIMARY KEY (tipo, chave));
+CREATE TABLE IF NOT EXISTS cliente_extra (
+    codcli INTEGER PRIMARY KEY, cliente TEXT NOT NULL, documento TEXT, codusur1 INTEGER, origem TEXT,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS produto_extra (
+    codprod INTEGER PRIMARY KEY, descricao TEXT NOT NULL, embalagem TEXT, origem TEXT,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW());
+-- divisão escolhida pelo admin em Cadastros (vazia = "A CLASSIFICAR")
+ALTER TABLE produto_extra ADD COLUMN IF NOT EXISTS codepto INTEGER;
+CREATE TABLE IF NOT EXISTS carga_parametro (chave TEXT PRIMARY KEY, valor TEXT);
+"""
+
+
+def _proximo(cur, tipo):
+    """Próximo código livre: acima do mapa de códigos E do que já está na base (como sincronia_clientes)."""
+    cur.execute("SELECT coalesce(max(codigo), 0) + 1 FROM codigo_map WHERE tipo = %s", (tipo,))
+    cod = cur.fetchone()[0]
+    tab = {'cliente': ('pcclient', 'codcli'), 'produto': ('pcprodut', 'codprod'), 'divisao': ('pcdepto', 'codepto')}.get(tipo)
+    if tab:
+        cur.execute(f"SELECT coalesce(max({tab[1]}), 0) + 1 FROM {tab[0]}")
+        cod = max(cod, cur.fetchone()[0])
+    return cod
+
+
+def _divisao_a_classificar(cur):
+    cur.execute("SELECT codigo FROM codigo_map WHERE tipo = 'divisao' AND chave = 'a classificar'")
+    r = cur.fetchone()
+    cod = r[0] if r else _proximo(cur, 'divisao')
+    if not r:
+        cur.execute("INSERT INTO codigo_map VALUES ('divisao', 'a classificar', %s)", (cod,))
+    for tab, col in (('pcdepto', 'codepto'), ('pcsecao', 'codsec')):
+        cur.execute(f"INSERT INTO {tab} ({col}, descricao) SELECT %s, %s "
+                    f"WHERE NOT EXISTS (SELECT 1 FROM {tab} WHERE {col} = %s)", (cod, DIVISAO_A_CLASSIFICAR, cod))
+    cur.execute("SELECT to_regclass('pcfornec')")
+    if cur.fetchone()[0]:
+        cur.execute("INSERT INTO pcfornec (codfornec, fornecedor, fantasia) SELECT %s, %s, %s "
+                    "WHERE NOT EXISTS (SELECT 1 FROM pcfornec WHERE codfornec = %s)",
+                    (cod, DIVISAO_A_CLASSIFICAR, DIVISAO_A_CLASSIFICAR, cod))
+    return cod
+
+
+def vendas_do_erp(cur, desde=VENDAS_DESDE, dono_sem_carteira=None):
+    """Regrava faturamento_vendas a partir de athenas_nota/athenas_item (já carregadas e vinculadas).
+    Devolve um resumo. `dono_sem_carteira`: codusur de quem fica com cliente novo do ERP (padrão: a Sede)."""
+    cur.execute(DDL_VENDAS)
+    cur.execute("SELECT to_regclass('athenas_nota')")
+    if not cur.fetchone()[0]:
+        return {'aviso': 'sem carga do Athenas'}
+    if dono_sem_carteira is None:
+        cur.execute("SELECT codusur FROM pcusuari WHERE lower(nome) = 'sede' ORDER BY codusur LIMIT 1")
+        r = cur.fetchone()
+        dono_sem_carteira = r[0] if r else None
+    res = Counter()
+
+    # 1. clientes do ERP sem código: pelo CNPJ (doc:) senão código novo; voltam ao pcclient pelo cliente_extra
+    cur.execute("""SELECT DISTINCT ON (coalesce(nullif(a.cnpj, ''), a.empresa || ':' || a.codpessoa))
+                          a.empresa, a.codpessoa, a.cnpj, coalesce(nullif(trim(a.fantasia), ''), a.nome)
+                   FROM athenas_nota n JOIN athenas_cliente a ON a.empresa = n.empresa AND a.codpessoa = n.codpessoa
+                   WHERE n.venda AND NOT coalesce(n.cancelada, false) AND n.numero IS NOT NULL AND n.data >= %s
+                     AND n.codcli IS NULL""", (desde,))
+    for emp, codp, cnpj, nome in cur.fetchall():
+        chave = f'doc:{cnpj}' if len(cnpj or '') >= 11 else f'erp:{emp}:{codp}'
+        cur.execute("SELECT codigo FROM codigo_map WHERE tipo = 'cliente' AND chave = %s", (chave,))
+        r = cur.fetchone()
+        cod = r[0] if r else _proximo(cur, 'cliente')
+        if not r:
+            cur.execute("INSERT INTO codigo_map VALUES ('cliente', %s, %s)", (chave, cod))
+            res['clientes_novos'] += 1
+        cur.execute("""INSERT INTO cliente_extra (codcli, cliente, documento, codusur1, origem) VALUES (%s,%s,%s,%s,'ERP')
+                       ON CONFLICT (codcli) DO NOTHING""", (cod, (nome or f'Cliente {cod}').strip().title(), cnpj or None,
+                                                             dono_sem_carteira))
+        if len(cnpj or '') >= 11:
+            cur.execute("UPDATE athenas_cliente SET codcli = %s WHERE cnpj = %s AND codcli IS NULL", (cod, cnpj))
+        else:
+            cur.execute("UPDATE athenas_cliente SET codcli = %s WHERE empresa = %s AND codpessoa = %s", (cod, emp, codp))
+    # o CNPJ de todo cliente casado fica gravado: quando a planilha sair, o vínculo continua pelo documento
+    cur.execute("""INSERT INTO codigo_map (tipo, chave, codigo)
+                   SELECT DISTINCT ON (cnpj) 'cliente', 'doc:' || cnpj, codcli FROM athenas_cliente
+                   WHERE codcli IS NOT NULL AND length(cnpj) >= 11 ORDER BY cnpj, codcli
+                   ON CONFLICT (tipo, chave) DO NOTHING""")
+    cur.execute("""UPDATE athenas_nota n SET codcli = a.codcli FROM athenas_cliente a
+                   WHERE a.empresa = n.empresa AND a.codpessoa = n.codpessoa AND n.codcli IS NULL AND a.codcli IS NOT NULL""")
+    cur.execute("""INSERT INTO pcclient (codcli, cliente, fantasia, codusur1, bloqueio)
+                   SELECT e.codcli, e.cliente, e.cliente, e.codusur1, 'N' FROM cliente_extra e
+                   WHERE NOT EXISTS (SELECT 1 FROM pcclient p WHERE p.codcli = e.codcli)""")
+
+    # 2. produtos do ERP sem código: código novo (erp:<empresa>:<produto>), divisão "A CLASSIFICAR"
+    cur.execute("""SELECT DISTINCT i.empresa, i.codproduto, p.nome, p.unidade FROM athenas_item i
+                   JOIN athenas_nota n ON n.empresa = i.empresa AND n.idmaster = i.idmaster
+                   LEFT JOIN athenas_produto p ON p.empresa = i.empresa AND p.codproduto = i.codproduto
+                   WHERE i.codprod IS NULL AND n.venda AND NOT coalesce(n.cancelada, false) AND n.numero IS NOT NULL
+                     AND n.data >= %s""", (desde,))
+    novos_prod = cur.fetchall()
+    for emp, codp, nome, un in novos_prod:
+        chave = f'erp:{emp}:{codp}'
+        cur.execute("SELECT codigo FROM codigo_map WHERE tipo = 'produto' AND chave = %s", (chave,))
+        r = cur.fetchone()
+        cod = r[0] if r else _proximo(cur, 'produto')
+        if not r:
+            cur.execute("INSERT INTO codigo_map VALUES ('produto', %s, %s)", (chave, cod))
+            res['produtos_novos'] += 1
+        cur.execute("INSERT INTO produto_extra (codprod, descricao, embalagem, origem) VALUES (%s,%s,%s,'ERP') "
+                    "ON CONFLICT (codprod) DO NOTHING",
+                    (cod, (nome or f'Produto {cod}').strip(),
+                     None if not un or str(un).strip().isdigit() else str(un).strip().lower()))   # unidade do ERP = código
+        cur.execute("UPDATE athenas_item SET codprod = %s WHERE empresa = %s AND codproduto = %s", (cod, emp, codp))
+        cur.execute("UPDATE athenas_produto SET codprod = %s WHERE empresa = %s AND codproduto = %s", (cod, emp, codp))
+    cur.execute("SELECT to_regclass('produto_extra') IS NOT NULL AND EXISTS (SELECT 1 FROM produto_extra "
+                "WHERE codprod NOT IN (SELECT codprod FROM pcprodut))")
+    if cur.fetchone()[0]:
+        div = _divisao_a_classificar(cur)
+        cur.execute("""INSERT INTO pcprodut (codprod, descricao, codepto, codsec, codfornec, embalagem, revenda)
+                       SELECT e.codprod, e.descricao, coalesce(e.codepto, %s), coalesce(e.codepto, %s), coalesce(e.codepto, %s),
+                              e.embalagem, 'S' FROM produto_extra e
+                       WHERE NOT EXISTS (SELECT 1 FROM pcprodut p WHERE p.codprod = e.codprod)""", (div, div, div))
+
+    # 3. a venda: uma linha por item; vendedor = dono do cliente (régua da carteira); divisão = a do produto
+    cur.execute("SET lock_timeout = '10s'")
+    cur.execute("TRUNCATE faturamento_vendas")
+    cur.execute("""
+        INSERT INTO faturamento_vendas
+          (numtransvenda, numnota, dtsaida, codcli, cliente, uf, codusur, codsupervisor, codprod, descricao, codepto,
+           codsec, codmarca, codfornecprinc, fornecprinc, codfornec, codfilial, codoper, bonific, qt, vlvenda,
+           icmsretido, vlfecp, vlcustofin, vlcustofinbonif)
+        SELECT dense_rank() OVER (ORDER BY n.empresa, n.idmaster), n.numero, n.data, n.codcli, c.cliente, c.estent,
+               c.codusur1, coalesce(u.codsupervisor, 1), i.codprod, p.descricao, p.codepto, p.codepto, NULL, p.codepto,
+               d.descricao, p.codepto, n.empresa::text, 'S', 'N', coalesce(i.qt, 0), i.valor, 0, 0, 0, 0
+        FROM athenas_nota n
+        JOIN athenas_item i ON i.empresa = n.empresa AND i.idmaster = n.idmaster
+        JOIN pcclient c ON c.codcli = n.codcli
+        JOIN pcprodut p ON p.codprod = i.codprod
+        LEFT JOIN pcdepto d ON d.codepto = p.codepto
+        LEFT JOIN pcusuari u ON u.codusur = c.codusur1
+        WHERE n.venda AND NOT coalesce(n.cancelada, false) AND n.numero IS NOT NULL AND n.data >= %s
+          AND coalesce(i.valor, 0) <> 0""", (desde,))
+    res['linhas'] = cur.rowcount
+    cur.execute("""SELECT count(*), coalesce(round(sum(valor)), 0) FROM athenas_nota n
+                   WHERE n.venda AND NOT coalesce(n.cancelada, false) AND n.data >= %s
+                     AND (n.numero IS NULL OR n.codcli IS NULL)""", (desde,))
+    res['notas_fora'], res['valor_fora'] = cur.fetchone()
+    cur.execute("INSERT INTO carga_parametro VALUES ('fonte_vendas', 'erp') "
+                "ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor")
+    cur.execute("""SELECT count(*), round(sum(vlvenda)), count(DISTINCT codcli), count(DISTINCT numtransvenda),
+                          min(dtsaida), max(dtsaida) FROM faturamento_vendas""")
+    t = cur.fetchone()
+    return {**res, 'total': dict(zip(('linhas', 'valor', 'clientes', 'notas', 'de', 'ate'), t))}
+
+
 def main(argv):
     if len(argv) >= 5 and argv[1] == 'exportar':
         exportar(argv[2], argv[3], argv[4], argv[5] if len(argv) > 5 and not argv[5].startswith('-') else '2024-01-01')
@@ -397,6 +579,14 @@ def main(argv):
                 print('sincronia com o app:', sincronia_clientes.sincronizar(app_c, c))
                 import carteira_dono   # troca de vendedor feita na plataforma vale por cima da planilha
                 print('trocas de vendedor da plataforma (reaplicadas, caíram):', carteira_dono.reaplicar(app_c, c, pode_cair=False))
+                # a venda das análises vem das notas do ERP (VENDAS_FONTE=planilha volta para a planilha)
+                if os.getenv('VENDAS_FONTE', 'erp').lower() != 'planilha':
+                    with c.cursor() as cur:
+                        print('venda pelo ERP:', vendas_do_erp(cur))
+                        enriquecer(cur)
+                    c.commit()
+                    import regras_cliente   # empresa do grupo / vendedor por divisão (ficha do cliente)
+                    print('regras dos clientes (linhas fora, linhas por divisão):', regras_cliente.reaplicar(app_c, c, depois_da_carga=True))
             finally:
                 app_c.close()
             print(f"gravado em {banco} ({datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC)")

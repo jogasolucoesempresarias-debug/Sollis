@@ -11280,9 +11280,13 @@ def api_admin_registro():
         'cadastro': ("""SELECT quando, usuario_nome, 'cadastro', NULL, campo, antes, depois, NULL, codcli
                         FROM cliente_cadastro_hist WHERE quando::date BETWEEN %s AND %s""",
                      "coalesce(usuario_nome,'')||' '||coalesce(campo,'')||' '||codcli::text"),
-        'vendedor': ("""SELECT em, usuario_nome, 'vendedor', NULL, 'Vendedor', antes_nome, depois_nome, motivo, codcli
-                        FROM cliente_vendedor_hist WHERE em::date BETWEEN %s AND %s""",
-                     "coalesce(usuario_nome,'')||' '||coalesce(antes_nome,'')||' '||coalesce(depois_nome,'')||' '||codcli::text"),
+        'vendedor': ("""SELECT em, usuario_nome, 'vendedor', NULL, oque, antes, depois, motivo, codcli FROM (
+                        SELECT em, usuario_nome, 'Vendedor' oque, antes_nome antes, depois_nome depois, motivo, codcli
+                          FROM cliente_vendedor_hist
+                        UNION ALL
+                        SELECT em, usuario_nome, regra, antes, depois, NULL, codcli FROM cliente_regra_hist) v
+                        WHERE em::date BETWEEN %s AND %s""",
+                     "coalesce(usuario_nome,'')||' '||coalesce(oque,'')||' '||coalesce(antes,'')||' '||coalesce(depois,'')||' '||codcli::text"),
         'pedidos': ("""SELECT e.quando, e.usuario_nome, 'pedidos', 'Pedido nº ' || p.id || ' · ' || coalesce(p.cliente_nome, ''),
                        e.evento, NULL, e.detalhe::text, NULL, NULL
                        FROM pedido_evento e JOIN pedido p ON p.id = e.pedido_id WHERE e.quando::date BETWEEN %s AND %s""",
@@ -11333,6 +11337,7 @@ def api_admin_registro():
         com_mod.garantir_tabelas(c)
         dono_mod.garantir_tabelas(c)
         equipe_mod.garantir_tabelas(c)
+        regras_mod.garantir_tabelas(c)
         with c.cursor() as cur:
             for f in quais:
                 sql, texto = fontes[f]
@@ -11966,6 +11971,7 @@ def api_admin_equipe_alterar(codusur):
                 for cc in clientes:
                     if dono_mod.trocar(c, ac, cc, sucessor, quem, why):
                         resumo['transferidos'] += 1
+                        regras_mod.reaplicar(c, ac, cc)   # vendedor por divisão do cliente continua valendo
                 if resumo['transferidos']:
                     equipe_mod.registrar(c, codusur, 'carteira transferida',
                                          f"{resumo['transferidos']} cliente(s) para {s[0]}", quem)
@@ -12098,6 +12104,7 @@ def api_admin_equipe_metas_copiar():
 # Editam: admin e supervisor (qualquer cliente do escopo) e o vendedor (os da carteira dele).
 import cadastro as cad_mod
 import carteira_dono as dono_mod
+import regras_cliente as regras_mod  # empresa do grupo / vendedor por divisão (ficha do cliente, 11/12/2026)
 import sincronia_clientes as sinc_mod
 
 
@@ -12248,6 +12255,10 @@ def api_cadastro_divergencia(codcli):
 @login_required
 def api_cadastro_cliente(codcli):
     cart = {c.get('codcli'): c for c in _carteira_no_escopo()}
+    if codcli not in cart and _pode_trocar_vendedor():
+        fora = _cliente_fora_da_carteira(codcli)       # empresa do grupo: sem venda, sai da carteira
+        if fora:
+            cart[codcli] = fora
     if codcli not in cart:
         return jsonify({'ok': False, 'error': 'Cliente fora da sua carteira'}), 403
     c = _db_app()
@@ -12286,6 +12297,7 @@ def api_cadastro_cliente(codcli):
                     'vendedor': {'codusur': cart[codcli].get('codusur'), 'nome': nome_v(cart[codcli].get('codusur'))
                                  or cart[codcli].get('vendedor'), 'troca': troca},
                     'vendedor_hist': vhist, 'regua': regua, 'pode_trocar_vendedor': pode_trocar,
+                    'regras': _regras_da_ficha(codcli, nome_v) if pode_trocar else None,
                     'vendedores': sorted(({'codusur': int(cu), 'nome': v.get('nome') or f'Vendedor {cu}'}
                                           for cu, v in vmap.items() if v.get('bloqueio') != 'S'),   # desativado não recebe
                                          key=lambda x: x['nome'].lower()) if pode_trocar else []})
@@ -12294,6 +12306,185 @@ def api_cadastro_cliente(codcli):
 def _pode_trocar_vendedor():
     """Trocar o dono da carteira: só admin (decisão do Gabriel, 02/12)."""
     return session.get('role') == 'admin'
+
+
+# ── Regras do cliente (ficha em Cadastros, só admin): empresa do grupo e vendedor por linha de produto ──
+def _cliente_fora_da_carteira(codcli):
+    """Cliente que existe no cadastro mas não está na carteira (ex.: marcado como empresa do grupo)."""
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT codcli, cliente, codusur1 FROM pcclient WHERE codcli = %s", (codcli,))
+        r = cur.fetchone()
+    return {'codcli': r[0], 'cliente': r[1], 'codusur': r[2]} if r else None
+
+
+def _regras_da_ficha(codcli, nome_v):
+    c = _db_app()
+    try:
+        rg = regras_mod.regras(c, codcli)
+        hist = regras_mod.historico(c, codcli)
+    finally:
+        c.close()
+    div_regra = rg['divisoes'].get(codcli, {})
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT to_regclass('pcdepto')")
+        if cur.fetchone()[0]:
+            cur.execute("SELECT codepto, descricao FROM pcdepto ORDER BY descricao")
+            deptos = cur.fetchall()
+        else:
+            cur.execute("SELECT DISTINCT codepto, 'Divisão ' || codepto FROM faturamento_vendas WHERE codcli = %s", (codcli,))
+            deptos = cur.fetchall()
+        cur.execute(f"""SELECT codepto, {provider_sql.VB}, max(dtsaida) FROM faturamento_vendas
+                        WHERE codcli = %s AND dtsaida >= current_date - 730 GROUP BY codepto""", (codcli,))
+        compra = {d: (float(v or 0), u) for d, v, u in cur.fetchall()}
+        cur.execute(f"SELECT to_regclass('public.{regras_mod.LADO}')")
+        interna = (0, 0.0)
+        if cur.fetchone()[0]:
+            cur.execute(f"SELECT count(DISTINCT numtransvenda), coalesce(sum(vlvenda), 0) FROM public.{regras_mod.LADO} "
+                        "WHERE codcli = %s", (codcli,))
+            n, v = cur.fetchone()
+            interna = (n, float(v))
+    return {'interno': codcli in rg['internos'], 'notas_fora': interna[0], 'valor_fora': interna[1],
+            'divisoes': [{'codepto': d, 'nome': nm, 'venda_24m': compra.get(d, (0, None))[0],
+                          'ultima': compra[d][1].isoformat() if d in compra and compra[d][1] else None,
+                          'codusur': div_regra.get(d), 'vendedor': nome_v(div_regra.get(d)) if d in div_regra else None}
+                         for d, nm in deptos if d in compra or d in div_regra],
+            'historico': hist}
+
+
+@app.route('/api/cadastro/clientes/<int:codcli>/regras', methods=['POST'])
+@login_required
+def api_cadastro_regras(codcli):
+    """{interno: bool} ou {codepto, codusur|null}. Vale na hora (e em toda carga). Só admin."""
+    if not _pode_trocar_vendedor():
+        return jsonify({'ok': False, 'error': 'Só o administrador mexe nas regras do cliente'}), 403
+    body = request.get_json() or {}
+    cart = {c.get('codcli') for c in _carteira_no_escopo()}
+    if codcli not in cart and not _cliente_fora_da_carteira(codcli):
+        return jsonify({'ok': False, 'error': 'Cliente não encontrado'}), 404
+    usuario = {'id': session.get('user_id'), 'nome': session.get('nome')}
+    vmap = _carregar_vendedores_map() or {}
+    c = _db_app()
+    try:
+        with provider_sql.analytics_conn() as ac:
+            if 'interno' in body:
+                n = regras_mod.marcar_interno(c, ac, codcli, bool(body.get('interno')), usuario)
+            elif 'codepto' in body:
+                cu = body.get('codusur')
+                try:
+                    codepto = int(body['codepto'])
+                    cu = int(cu) if cu not in (None, '') else None
+                except (TypeError, ValueError):
+                    return jsonify({'ok': False, 'error': 'Divisão ou vendedor inválido'}), 400
+                if cu is not None and (str(cu) not in vmap or vmap[str(cu)].get('bloqueio') == 'S'):
+                    return jsonify({'ok': False, 'error': 'Vendedor inválido ou desativado'}), 400
+                with ac.cursor() as cur:
+                    cur.execute("SELECT to_regclass('pcdepto')")
+                    if cur.fetchone()[0]:
+                        cur.execute("SELECT descricao FROM pcdepto WHERE codepto = %s", (codepto,))
+                    else:
+                        cur.execute("SELECT 'Divisão ' || codepto FROM faturamento_vendas WHERE codepto = %s LIMIT 1", (codepto,))
+                    d = cur.fetchone()
+                    if not d:
+                        return jsonify({'ok': False, 'error': 'Divisão não encontrada'}), 400
+                    regua = dono_mod.regua(cur)
+                nomes = {int(k): v.get('nome') for k, v in vmap.items()}
+                nomes[('d', codepto)] = d[0]
+                n = regras_mod.definir_divisao(c, ac, codcli, codepto, cu, usuario, nomes, regua)
+            else:
+                return jsonify({'ok': False, 'error': 'Nada para mudar'}), 400
+    finally:
+        c.close()
+    if n is not None:
+        _limpar_cache_analitico()
+    return jsonify({'ok': True, 'mudou': n is not None, 'linhas': n or 0})
+
+
+# ── Produtos que só o ERP tem (venda pelo ERP, 11/12/2026): o admin escolhe a divisão em Cadastros ──
+def _produtos_a_classificar(cur):
+    cur.execute("SELECT to_regclass('public.produto_extra')")
+    if not cur.fetchone()[0]:
+        return []
+    cur.execute(f"""SELECT e.codprod, e.descricao, e.codepto, d.descricao, coalesce(sum(f.vlvenda), 0), min(f.dtsaida),
+                           string_agg(DISTINCT f.cliente, ', ')
+                    FROM public.produto_extra e LEFT JOIN pcdepto d ON d.codepto = e.codepto
+                    LEFT JOIN faturamento_vendas f ON f.codprod = e.codprod
+                    GROUP BY 1, 2, 3, 4 ORDER BY (e.codepto IS NOT NULL), 2""")
+    return [{'codprod': a, 'descricao': b, 'codepto': c, 'divisao': d, 'venda': float(v or 0),
+             'desde': dt.isoformat() if dt else None, 'clientes': cl} for a, b, c, d, v, dt, cl in cur.fetchall()]
+
+
+@app.route('/api/cadastro/produtos/novos')
+@login_required
+def api_cadastro_produtos_novos():
+    if not _pode_trocar_vendedor():
+        return jsonify({'ok': True, 'produtos': [], 'divisoes': []})
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        prods = _produtos_a_classificar(cur)
+        cur.execute("SELECT to_regclass('pcdepto')")
+        divs = []
+        if cur.fetchone()[0]:
+            cur.execute("SELECT codepto, descricao FROM pcdepto WHERE upper(descricao) <> 'A CLASSIFICAR' ORDER BY descricao")
+            divs = [{'codepto': a, 'nome': b} for a, b in cur.fetchall()]
+    return jsonify({'ok': True, 'produtos': prods, 'divisoes': divs})
+
+
+@app.route('/api/cadastro/produtos/<int:codprod>/divisao', methods=['POST'])
+@login_required
+def api_cadastro_produto_divisao(codprod):
+    """Divisão de um produto que só o ERP tem. Vale na hora (produto e vendas) e nas próximas cargas."""
+    if not _pode_trocar_vendedor():
+        return jsonify({'ok': False, 'error': 'Só o administrador classifica produto'}), 403
+    try:
+        codepto = int((request.get_json() or {}).get('codepto'))
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Escolha a divisão'}), 400
+    with provider_sql.analytics_conn() as ac:
+        with ac.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.produto_extra')")
+            if not cur.fetchone()[0]:
+                return jsonify({'ok': False, 'error': 'Produto não encontrado'}), 404
+            cur.execute("SELECT descricao FROM pcdepto WHERE codepto = %s", (codepto,))
+            d = cur.fetchone()
+            if not d:
+                return jsonify({'ok': False, 'error': 'Divisão não encontrada'}), 400
+            cur.execute("UPDATE public.produto_extra SET codepto = %s WHERE codprod = %s", (codepto, codprod))
+            if not cur.rowcount:
+                return jsonify({'ok': False, 'error': 'Só produto novo do ERP é classificado aqui'}), 404
+            cur.execute("UPDATE pcprodut SET codepto = %s, codsec = %s, codfornec = %s WHERE codprod = %s",
+                        (codepto, codepto, codepto, codprod))
+            for tab in ('faturamento_vendas', regras_mod.LADO):
+                cur.execute("SELECT to_regclass(%s)", ('public.' + tab,))
+                if cur.fetchone()[0]:
+                    cur.execute(f"""UPDATE public.{tab} SET codepto = %s, codsec = %s, codfornec = %s, codfornecprinc = %s,
+                                    fornecprinc = %s WHERE codprod = %s""", (codepto, codepto, codepto, codepto, d[0], codprod))
+        ac.commit()
+    # vendedor por divisão: a venda do produto mudou de divisão — as regras dos clientes valem de novo
+    c = _db_app()
+    try:
+        with provider_sql.analytics_conn() as ac:
+            regras_mod.reaplicar(c, ac)
+    finally:
+        c.close()
+    _limpar_cache_analitico()
+    return jsonify({'ok': True, 'divisao': d[0]})
+
+
+@app.route('/api/cadastro/regras/internos')
+@login_required
+def api_cadastro_internos():
+    """Clientes marcados como empresa do grupo (somem da carteira: a tela de Cadastros lista para o admin achar)."""
+    if not _pode_trocar_vendedor():
+        return jsonify({'ok': True, 'clientes': []})
+    c = _db_app()
+    try:
+        ids = sorted(regras_mod.regras(c)['internos'])
+    finally:
+        c.close()
+    if not ids:
+        return jsonify({'ok': True, 'clientes': []})
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT codcli, cliente FROM pcclient WHERE codcli = ANY(%s) ORDER BY cliente", (ids,))
+        return jsonify({'ok': True, 'clientes': [{'codcli': a, 'cliente': b} for a, b in cur.fetchall()]})
 
 
 def _limpar_cache_analitico():
@@ -12328,6 +12519,8 @@ def api_cadastro_trocar_vendedor(codcli):
         with provider_sql.analytics_conn() as ac:
             r = dono_mod.trocar(c, ac, codcli, codusur, {'id': session.get('user_id'), 'nome': session.get('nome')},
                                 body.get('motivo'))
+            if r:
+                regras_mod.reaplicar(c, ac, codcli)   # vendedor por divisão continua valendo por cima do dono novo
     except LookupError as e:
         return jsonify({'ok': False, 'error': str(e)}), 404
     except ValueError as e:

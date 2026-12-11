@@ -100,6 +100,16 @@
       o cliente entra na base e os pedidos se ligam sozinhos na leitura noturna do ERP.</div>
     <div id="listaNovos"></div><div class="msg" id="msgSinc"></div>
   </div>
+  <div class="bloco" id="blocoInternos" hidden style="margin:0 0 14px">
+    <h4 style="margin:0 0 6px">Empresas do grupo (fora dos números)</h4>
+    <div class="dim" style="margin-bottom:6px">Venda para estes clientes é transferência entre as empresas: não entra em nenhuma
+      análise e eles saem da carteira. Para desfazer, abra o cliente e desmarque.</div>
+    <div id="listaInternos"></div></div>
+  <div class="bloco" id="blocoProdutos" hidden style="margin:0 0 14px">
+    <h4 style="margin:0 0 6px">Produtos novos do ERP</h4>
+    <div class="dim" style="margin-bottom:6px">Produtos que apareceram nas notas do ERP e ainda não existiam nas análises. Escolha a divisão:
+      vale na hora em todas as telas (Categorias, Curva ABC, Mix…) e nas próximas cargas.</div>
+    <div id="listaProdutos"></div><div class="msg" id="msgProd"></div></div>
   <div class="kpis" id="kpis"></div>
   <div class="busca"><input type="text" id="q" placeholder="Buscar por nome, razão social, CNPJ, telefone, cidade ou e-mail" style="flex:1" autocomplete="off"></div>
   <div class="painel"><table>
@@ -237,7 +247,83 @@ function desenhar(msg, tipo) {
         <button class="btn pri" onclick="salvar()">Salvar</button>
         <button class="btn" onclick="receita()" title="Preenche os campos vazios com os dados públicos da Receita">Completar pela Receita</button></div>` : ''}
       <div class="msg ${tipo || ''}" id="msg">${esc(msg || '')}</div></div>
+    ${blocoRegras(j)}
     <div class="bloco"><h4>Histórico de alterações</h4>${hist || '<span class="dim">Nenhuma alteração feita na plataforma.</span>'}</div>`;
+}
+
+// ── Regras do cliente (só admin): empresa do grupo e vendedor por linha de produto ──
+function blocoRegras(j) {
+  const r = j.regras; if (!r) return '';
+  const BRL = v => (Number(v) || 0).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL', maximumFractionDigits: 0});
+  const dono = (j.vendedor || {}).nome || 'dono da carteira';
+  const opc = sel => `<option value="" ${sel == null ? 'selected' : ''}>${esc(dono)} (dono da carteira)</option>` +
+    (j.vendedores || []).map(o => `<option value="${o.codusur}" ${o.codusur === sel ? 'selected' : ''}>${esc(o.nome)}</option>`).join('');
+  const linhas = r.divisoes.map(d => `<tr><td>${esc(d.nome)}</td><td class="mono" style="text-align:right">${d.venda_24m ? BRL(d.venda_24m) : '—'}</td>
+      <td><select onchange="salvarRegra({codepto: ${d.codepto}, codusur: this.value || null}, this)">${opc(d.codusur)}</select></td></tr>`).join('');
+  const hist = (r.historico || []).map(h => `<div class="ev"><span class="dim">${hora(h.quando)}</span> · <b>${esc(h.regra)}</b>:
+      ${esc(h.antes || '')} → ${esc(h.depois || '')}${h.usuario ? ' <span class="dim">— ' + esc(h.usuario) + '</span>' : ''}</div>`).join('');
+  return `<div class="bloco"><h4>Regras do cliente</h4>
+    <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">
+      <input type="checkbox" ${r.interno ? 'checked' : ''} onchange="salvarRegra({interno: this.checked}, this)" style="margin-top:3px">
+      <span><b>Empresa do grupo</b> — venda para este cliente é transferência entre a Sollis e a Active, <b>não é venda</b>:
+        sai de todas as análises e da carteira.${r.interno ? ` <span class="dim">Hoje fora: ${r.notas_fora} nota(s), ${BRL(r.valor_fora)}.</span>` : ''}</span></label>
+    <div style="margin-top:12px"><b>Vendedor por linha de produto</b>
+      <div class="dim" style="margin:3px 0 6px">Quando o cliente é atendido por outro vendedor numa divisão (ex.: os ácidos com um, o resto com o dono).
+        A venda daquela divisão vai para o vendedor escolhido; o dono do cliente não muda.</div>
+      ${linhas ? `<table style="width:auto"><thead><tr><th>Divisão</th><th style="text-align:right">Venda 24m</th><th>Vendedor</th></tr></thead><tbody>${linhas}</tbody></table>`
+        : '<div class="dim">Sem compra nos últimos 24 meses.</div>'}</div>
+    <div class="msg" id="msgRegra"></div>
+    ${hist ? `<div style="margin-top:10px">${hist}</div>` : ''}
+    <div class="dim" style="margin-top:8px">Vale na hora em todas as telas e continua valendo depois de cada carga.</div></div>`;
+}
+async function salvarRegra(corpo, el) {
+  const j = estado.atual;
+  if ('interno' in corpo && !confirm(corpo.interno
+      ? `Marcar ${j.cliente} como empresa do grupo? Toda venda para ele sai das análises.`
+      : `Desmarcar ${j.cliente}? A venda para ele volta para as análises.`)) { el.checked = !corpo.interno; return; }
+  if (el) el.disabled = true;
+  try {
+    await api('/api/cadastro/clientes/' + j.codcli + '/regras', {method: 'POST', body: JSON.stringify(corpo)});
+    estado.atual = await api('/api/cadastro/clientes/' + j.codcli);
+    desenhar();
+    const m = document.getElementById('msgRegra'); m.className = 'msg ok'; m.textContent = 'Regra salva — já vale nas análises.';
+    carregar(); carregarInternos();
+  } catch (e) {
+    const m = document.getElementById('msgRegra'); m.className = 'msg erro'; m.textContent = e.message;
+    if (el) el.disabled = false;
+  }
+}
+async function carregarProdutos() {
+  try {
+    const j = await api('/api/cadastro/produtos/novos');
+    document.getElementById('blocoProdutos').hidden = !j.produtos.length;
+    const BRL = v => (Number(v) || 0).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL', maximumFractionDigits: 0});
+    const opc = sel => `<option value="" ${sel == null ? 'selected' : ''} disabled>A classificar</option>` +
+      j.divisoes.map(d => `<option value="${d.codepto}" ${d.codepto === sel ? 'selected' : ''}>${esc(d.nome)}</option>`).join('');
+    document.getElementById('listaProdutos').innerHTML = `<table style="width:auto"><thead><tr><th>Produto</th><th>Desde</th>
+        <th style="text-align:right">Venda</th><th>Divisão</th></tr></thead><tbody>${j.produtos.map(p => `<tr>
+        <td><b>${esc(p.descricao)}</b><div class="dim">cód. ${p.codprod}${p.clientes ? ' · ' + esc(p.clientes) : ''}</div></td>
+        <td>${p.desde ? p.desde.split('-').reverse().join('/') : '—'}</td><td class="mono" style="text-align:right">${BRL(p.venda)}</td>
+        <td><select onchange="classificar(${p.codprod}, this)">${opc(p.codepto)}</select></td></tr>`).join('')}</tbody></table>`;
+  } catch (e) { /* só admin vê */ }
+}
+async function classificar(codprod, el) {
+  const m = document.getElementById('msgProd');
+  el.disabled = true;
+  try {
+    const j = await api('/api/cadastro/produtos/' + codprod + '/divisao', {method: 'POST', body: JSON.stringify({codepto: Number(el.value)})});
+    m.className = 'msg ok'; m.textContent = `Produto classificado em ${j.divisao}.`;
+  } catch (e) { m.className = 'msg erro'; m.textContent = e.message; }
+  el.disabled = false;
+}
+async function carregarInternos() {
+  try {
+    const j = await api('/api/cadastro/regras/internos');
+    const b = document.getElementById('blocoInternos');
+    b.hidden = !j.clientes.length;
+    document.getElementById('listaInternos').innerHTML = j.clientes.map(c =>
+      `<button class="btn" style="margin:0 6px 6px 0" onclick="abrir(${c.codcli})">${esc(c.cliente)}</button>`).join('');
+  } catch (e) { /* só admin vê */ }
 }
 
 async function trocarVendedor() {
@@ -300,7 +386,7 @@ async function receita() {
   } catch (e) { m.className = 'msg erro'; m.textContent = e.message; }
 }
 
-carregar(); carregarNovos();
+carregar(); carregarNovos(); carregarInternos(); carregarProdutos();
 const cc = new URLSearchParams(location.search).get('cliente'); if (cc) abrir(Number(cc));
 </script>
 </body>
