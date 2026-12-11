@@ -6,6 +6,7 @@ só para ler a cópia; o usuário do banco é o SYSDBA do próprio contêiner.
 
     python -I -X utf8 carga/athenas.py exportar <copia.fdb> <empresa> <pasta_saida>
     python -I -X utf8 carga/athenas.py carregar <pasta_export> <regras.json> [--aplicar]
+    python -I -X utf8 carga/athenas.py vender      # refaz vínculo + venda pelo ERP com o que já está carregado
 
 `exportar` gera notas_<emp>.psv, itens_<emp>.psv, clientes_<emp>.psv e produtos_<emp>.psv.
 `carregar` lê as pastas de todas as empresas listadas nas regras e grava as tabelas athenas_*:
@@ -546,7 +547,72 @@ def vendas_do_erp(cur, desde=VENDAS_DESDE, dono_sem_carteira=None):
     return {**res, 'total': dict(zip(('linhas', 'valor', 'clientes', 'notas', 'de', 'ate'), t))}
 
 
+def revincular_da_base(cur):
+    """Refaz o vínculo cliente/produto com as tabelas athenas_* JÁ carregadas (sem os arquivos exportados) — para
+    trocar a fonte da venda sem esperar a próxima cópia do banco. Mesma regra do `carregar`."""
+    cur.execute("SELECT empresa, idmaster, numero, data, venda, cancelada, valor, codpessoa FROM athenas_nota")
+    notas = [{'empresa': e, 'idmaster': i, 'numero': n, 'data': d, 'venda': v, 'cancelada': c,
+              'valor': val if val is not None else Decimal(0), 'codpessoa': p}
+             for e, i, n, d, v, c, val, p in cur.fetchall()]
+    cur.execute("SELECT empresa, idmaster, codproduto, qt, valor FROM athenas_item")
+    itens = [{'empresa': e, 'idmaster': i, 'codproduto': cp, 'qt': q, 'valor': v if v is not None else Decimal(0)}
+             for e, i, cp, q, v in cur.fetchall()]
+    cur.execute("SELECT empresa, codpessoa, cnpj, nome, fantasia FROM athenas_cliente")
+    clientes = {(e, cp): {'empresa': e, 'codpessoa': cp, 'cnpj': cnpj or '', 'nome': nome, 'fantasia': fant, 'codcli': None}
+                for e, cp, cnpj, nome, fant in cur.fetchall()}
+    cur.execute("SELECT empresa, codproduto, nome FROM athenas_produto")
+    produtos = {(e, cp): {'empresa': e, 'codproduto': cp, 'nome': nome, 'codprod': None} for e, cp, nome in cur.fetchall()}
+    vincular(notas, itens, clientes, produtos, cur)
+    cur.executemany("UPDATE athenas_cliente SET codcli = %s WHERE empresa = %s AND codpessoa = %s",
+                    [(c['codcli'], c['empresa'], c['codpessoa']) for c in clientes.values()])
+    cur.executemany("UPDATE athenas_produto SET codprod = %s WHERE empresa = %s AND codproduto = %s",
+                    [(p['codprod'], p['empresa'], p['codproduto']) for p in produtos.values()])
+    cur.execute("""UPDATE athenas_item i SET codprod = p.codprod FROM athenas_produto p
+                   WHERE p.empresa = i.empresa AND p.codproduto = i.codproduto AND i.codprod IS DISTINCT FROM p.codprod""")
+    cur.execute("""UPDATE athenas_nota n SET codcli = a.codcli FROM athenas_cliente a
+                   WHERE a.empresa = n.empresa AND a.codpessoa = n.codpessoa AND n.codcli IS DISTINCT FROM a.codcli""")
+    return (sum(1 for c in clientes.values() if c['codcli']), len(clientes),
+            sum(1 for p in produtos.values() if p['codprod']), len(produtos))
+
+
+def _venda_e_regras(c, app_c):
+    """Venda das análises pelo ERP + regras dos clientes (depois de carregar ou de revincular)."""
+    with c.cursor() as cur:
+        print('venda pelo ERP:', vendas_do_erp(cur))
+        enriquecer(cur)
+    c.commit()
+    import regras_cliente   # empresa do grupo / vendedor por divisão (ficha do cliente)
+    print('regras dos clientes (linhas fora, linhas por divisão):', regras_cliente.reaplicar(app_c, c, depois_da_carga=True))
+
+
+def _app_conn():
+    import psycopg2
+    return psycopg2.connect(host=os.getenv('DB_HOST', 'localhost'), port=os.getenv('DB_PORT', '5432'),
+                            user=os.getenv('DB_USER', 'postgres'), password=os.getenv('DB_PASSWORD', ''),
+                            dbname=os.getenv('DB_NAME'))
+
+
 def main(argv):
+    if len(argv) >= 2 and argv[1] == 'vender':
+        # troca a fonte JÁ, com o que a última carga deixou em athenas_* (sem copiar o banco de novo)
+        from planilha_vendas import conectar
+        from dotenv import load_dotenv
+        load_dotenv(APP / '.env')
+        banco = os.getenv('ANALYTICS_DB_NAME', '')
+        if not banco or 'demo' in banco:
+            raise SystemExit(f"ANALYTICS_DB_NAME='{banco}': aponte para o banco analítico da Sollis.")
+        c = conectar(banco)
+        with c.cursor() as cur:
+            print('vínculo refeito (clientes casados/total, produtos casados/total):', revincular_da_base(cur))
+        c.commit()
+        app_c = _app_conn()
+        try:
+            _venda_e_regras(c, app_c)
+        finally:
+            app_c.close()
+        c.close()
+        print(f"gravado em {banco} ({datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC) — renove o cache do app")
+        return
     if len(argv) >= 5 and argv[1] == 'exportar':
         exportar(argv[2], argv[3], argv[4], argv[5] if len(argv) > 5 and not argv[5].startswith('-') else '2024-01-01')
         return
@@ -581,12 +647,7 @@ def main(argv):
                 print('trocas de vendedor da plataforma (reaplicadas, caíram):', carteira_dono.reaplicar(app_c, c, pode_cair=False))
                 # a venda das análises vem das notas do ERP (VENDAS_FONTE=planilha volta para a planilha)
                 if os.getenv('VENDAS_FONTE', 'erp').lower() != 'planilha':
-                    with c.cursor() as cur:
-                        print('venda pelo ERP:', vendas_do_erp(cur))
-                        enriquecer(cur)
-                    c.commit()
-                    import regras_cliente   # empresa do grupo / vendedor por divisão (ficha do cliente)
-                    print('regras dos clientes (linhas fora, linhas por divisão):', regras_cliente.reaplicar(app_c, c, depois_da_carga=True))
+                    _venda_e_regras(c, app_c)
             finally:
                 app_c.close()
             print(f"gravado em {banco} ({datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC)")
