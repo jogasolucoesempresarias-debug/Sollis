@@ -440,8 +440,49 @@ def _divisao_a_classificar(cur):
     return cod
 
 
-def vendas_do_erp(cur, desde=VENDAS_DESDE, dono_sem_carteira=None):
-    """Regrava faturamento_vendas a partir de athenas_nota/athenas_item (já carregadas e vinculadas).
+SERVICO_TRANS0 = 900_000_000   # numtransvenda das vendas de serviço vindas do app (não colide com as notas do ERP)
+
+
+def _servicos_do_app(cur, app, desde):
+    """Serviço com NFS-e da PREFEITURA (não passa pelo Athenas — Sollis 13/12/2026): o pedido do app faturado com o
+    número da NFS-e vira venda. Só itens de produto da divisão SERVICES; nota que o ERP também tem (empresa + número
+    + ano) fica com o ERP. Valor = preço × quantidade faturada, com o desconto à vista do pedido rateado."""
+    cur.execute("""SELECT p.codprod FROM pcprodut p JOIN pcdepto d ON d.codepto = p.codepto
+                   WHERE upper(d.descricao) IN ('SERVICES', 'SERVIÇOS', 'SERVICOS')""")
+    servicos = [r[0] for r in cur.fetchall()]
+    if not servicos or app is None:
+        return []
+    with app.cursor() as ac:
+        ac.execute("SELECT to_regclass('pedido')")
+        if not ac.fetchone()[0]:
+            return []
+        ac.execute("""SELECT p.id, p.empresa, p.codcli, p.nf, (p.faturado_em AT TIME ZONE 'America/Sao_Paulo')::date,
+                             i.codprod, coalesce(i.qtd_faturada, 0), i.preco_unit,
+                             CASE WHEN p.subtotal > 0 THEN 1 - p.desconto_avista / p.subtotal ELSE 1 END
+                      FROM pedido p JOIN pedido_item i ON i.pedido_id = p.id
+                      WHERE p.status IN ('faturado', 'parcial') AND p.nf IS NOT NULL AND p.codcli IS NOT NULL
+                        AND p.faturado_em >= %s AND i.codprod = ANY(%s) AND coalesce(i.qtd_faturada, 0) > 0""",
+                   (desde, servicos))
+        linhas = ac.fetchall()
+    if not linhas:
+        return []
+    cur.execute("""SELECT empresa, numero, extract(year FROM data)::int FROM athenas_nota
+                   WHERE venda AND NOT coalesce(cancelada, false) AND numero IS NOT NULL""")
+    no_erp = set(cur.fetchall())
+    out = []
+    for pid, emp, codcli, nf, dia, codprod, qt, preco, fator in linhas:
+        numeros = [int(''.join(ch for ch in x if ch.isdigit())) for x in str(nf).split(',')
+                   if any(ch.isdigit() for ch in x)]
+        if not numeros or any((emp, n, dia.year) in no_erp for n in numeros):
+            continue                     # sem número legível, ou a nota está no ERP (vale a do ERP)
+        out.append((SERVICO_TRANS0 + pid, numeros[0], dia, codcli, codprod, emp, float(qt),
+                    round(float(qt) * float(preco) * float(fator), 2)))
+    return out
+
+
+def vendas_do_erp(cur, desde=VENDAS_DESDE, dono_sem_carteira=None, app=None):
+    """Regrava faturamento_vendas a partir de athenas_nota/athenas_item (já carregadas e vinculadas) + os serviços
+    com NFS-e faturados no app (`app` = conexão do banco do app; sem ela, só o ERP).
     Devolve um resumo. `dono_sem_carteira`: codusur de quem fica com cliente novo do ERP (padrão: a Sede)."""
     cur.execute(DDL_VENDAS)
     cur.execute("SELECT to_regclass('athenas_nota')")
@@ -535,6 +576,22 @@ def vendas_do_erp(cur, desde=VENDAS_DESDE, dono_sem_carteira=None):
         WHERE n.venda AND NOT coalesce(n.cancelada, false) AND n.numero IS NOT NULL AND n.data >= %s
           AND coalesce(i.valor, 0) <> 0""", (desde,))
     res['linhas'] = cur.rowcount
+    # 4. serviço com NFS-e da prefeitura: a venda vem do pedido faturado no app
+    serv = _servicos_do_app(cur, app, desde)
+    if serv:
+        cur.executemany("""
+            INSERT INTO faturamento_vendas
+              (numtransvenda, numnota, dtsaida, codcli, cliente, uf, codusur, codsupervisor, codprod, descricao, codepto,
+               codsec, codmarca, codfornecprinc, fornecprinc, codfornec, codfilial, codoper, bonific, qt, vlvenda,
+               icmsretido, vlfecp, vlcustofin, vlcustofinbonif)
+            SELECT %s, %s, %s, c.codcli, c.cliente, c.estent, c.codusur1, coalesce(u.codsupervisor, 1), p.codprod,
+                   p.descricao, p.codepto, p.codepto, NULL, p.codepto, d.descricao, p.codepto, %s::text, 'S', 'N', %s, %s,
+                   0, 0, 0, 0
+            FROM pcclient c JOIN pcprodut p ON p.codprod = %s LEFT JOIN pcdepto d ON d.codepto = p.codepto
+            LEFT JOIN pcusuari u ON u.codusur = c.codusur1 WHERE c.codcli = %s""",
+            [(t, n, dia, emp, qt, v, cp, cc) for t, n, dia, cc, cp, emp, qt, v in serv])
+    res['servicos_do_app'] = len({s[0] for s in serv})
+    res['valor_servicos_do_app'] = round(sum(s[7] for s in serv), 2)
     cur.execute("""SELECT count(*), coalesce(round(sum(valor)), 0) FROM athenas_nota n
                    WHERE n.venda AND NOT coalesce(n.cancelada, false) AND n.data >= %s
                      AND (n.numero IS NULL OR n.codcli IS NULL)""", (desde,))
@@ -578,7 +635,7 @@ def revincular_da_base(cur):
 def _venda_e_regras(c, app_c):
     """Venda das análises pelo ERP + regras dos clientes (depois de carregar ou de revincular)."""
     with c.cursor() as cur:
-        print('venda pelo ERP:', vendas_do_erp(cur))
+        print('venda pelo ERP:', vendas_do_erp(cur, app=app_c))
         enriquecer(cur)
     c.commit()
     import regras_cliente   # empresa do grupo / vendedor por divisão (ficha do cliente)

@@ -83,6 +83,8 @@ def main():
                                    AND data >= '2025-01-01' AND numero IS NOT NULL AND codcli IS NULL""")[0]
             if sem_cli:
                 alertas.append(f'{sem_cli} nota(s) emitida(s) sem cliente casado — ficaram fora da venda')
+        ns, vs = _um(cur, "SELECT count(DISTINCT numtransvenda), sum(vlvenda) FROM faturamento_vendas WHERE numtransvenda >= 900000000")
+        linhas.append(f"Serviços com NFS-e da prefeitura (pedidos do app faturados): {ns} · {_brl(vs)}")
         if _existe(cur, 'produto_extra'):
             pa = _um(cur, "SELECT count(*) FROM produto_extra WHERE codepto IS NULL")[0]
             linhas.append(f"Produtos novos do ERP sem divisão (Cadastros): {pa}")

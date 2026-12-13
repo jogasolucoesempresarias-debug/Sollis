@@ -242,6 +242,10 @@ cliente** (régua da carteira, com as trocas da plataforma); divisão = a do **p
 numérico). Cliente que só o ERP tem ganha código (`cliente_extra`, dono = Sede até o admin trocar em Cadastros); produto
 que só o ERP tem ganha código (`produto_extra`) e fica em "A CLASSIFICAR" até o admin escolher a divisão em Cadastros.
 Serviço faturado com o nome do mês ("Serviço de tratamento… 05/2025", "Locação de mão de obra…") vai para "Serviços".
+**Serviço com NFS-e da prefeitura** (13/12/2026): a nota não passa pelo Athenas. O vendedor tira o pedido normal no app
+(produto da divisão SERVICES), o faturamento digita o número da NFS-e e finaliza; na carga da noite esse pedido
+faturado vira venda (preço × quantidade faturada, desconto à vista rateado, data do faturamento, dono da carteira).
+Se a mesma nota também estiver no Athenas (empresa + número + ano), vale a do ERP — não conta duas vezes.
 Diferenças conhecidas da planilha: variantes que só a planilha separava (o sufixo "Tq") não existem no ERP — viram o
 produto único; notas de serviço emitidas fora do Athenas não entram.
 

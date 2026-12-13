@@ -3,6 +3,7 @@ schema da base analítica: só nota de venda emitida e não cancelada, dono do c
 produto, cliente/produto que só o ERP tem ganha código e volta depois da carga da planilha."""
 import uuid
 from datetime import date
+from decimal import Decimal
 
 import psycopg2
 import pytest
@@ -79,3 +80,28 @@ def test_venda_pelo_erp(ana):
         assert r2['linhas'] == 2 and not r2.get('clientes_novos') and not r2.get('produtos_novos')
         cur.execute("SELECT codcli, codprod FROM faturamento_vendas WHERE numnota = 200")
         assert cur.fetchone() == (novo_cli, novo_prod)
+
+
+def test_servico_com_nfse_da_prefeitura_vem_do_pedido(ana):
+    """NFS-e emitida na prefeitura não passa pelo Athenas: o pedido do app faturado com o número vira venda.
+    Nota que o ERP também tem fica com o ERP (sem contar duas vezes); produto que não é serviço não entra."""
+    with ana.cursor() as cur:
+        cur.execute("""
+            INSERT INTO pcdepto VALUES (4, 'SERVICES');
+            INSERT INTO pcprodut (codprod, descricao, codepto, codsec, codfornec, embalagem, revenda) VALUES (33, 'Serviços', 4, 4, 4, 'un', 'S');
+            CREATE TABLE pedido (id INTEGER PRIMARY KEY, empresa SMALLINT, codcli INTEGER, nf TEXT, status TEXT,
+                                 faturado_em TIMESTAMPTZ, subtotal NUMERIC, desconto_avista NUMERIC);
+            CREATE TABLE pedido_item (pedido_id INTEGER, codprod INTEGER, qtd NUMERIC, qtd_faturada NUMERIC, preco_unit NUMERIC);
+            INSERT INTO pedido VALUES
+              (1, 1, 10, 'NFS 61', 'faturado', '2026-11-06 14:00-03', 7996.80, 0),   -- serviço, NFS-e da prefeitura
+              (2, 1, 10, '100', 'faturado', '2026-11-02 10:00-03', 300, 0),          -- o ERP já tem a nota 100 de 2026
+              (3, 1, 10, '62', 'faturado', '2026-11-07 10:00-03', 300, 0),           -- produto (não é serviço)
+              (4, 1, 10, NULL, 'a_faturar', NULL, 500, 0);                           -- ainda não faturado
+            INSERT INTO pedido_item VALUES (1, 33, 1, 1, 7996.80), (2, 33, 1, 1, 300), (3, 5, 10, 10, 30), (4, 33, 1, NULL, 500);
+        """)
+        r = athenas.vendas_do_erp(cur, app=ana)
+        assert r['servicos_do_app'] == 1 and r['valor_servicos_do_app'] == 7996.80
+        cur.execute(f"SELECT numnota, dtsaida, codcli, codusur, codprod, codepto, vlvenda FROM faturamento_vendas "
+                    f"WHERE numtransvenda >= {athenas.SERVICO_TRANS0}")
+        assert cur.fetchall() == [(61, date(2026, 11, 6), 10, 1, 33, 4, Decimal('7996.80'))]
+        assert athenas.vendas_do_erp(cur)['servicos_do_app'] == 0        # sem o banco do app: só o ERP
