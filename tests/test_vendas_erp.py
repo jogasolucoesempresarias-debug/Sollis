@@ -105,3 +105,32 @@ def test_servico_com_nfse_da_prefeitura_vem_do_pedido(ana):
                     f"WHERE numtransvenda >= {athenas.SERVICO_TRANS0}")
         assert cur.fetchall() == [(61, date(2026, 11, 6), 10, 1, 33, 4, Decimal('7996.80'))]
         assert athenas.vendas_do_erp(cur)['servicos_do_app'] == 0        # sem o banco do app: só o ERP
+
+
+# ── leitura direta do Firebird (15/12/2026) ──
+def test_leitura_direta_so_le_e_numa_foto_so():
+    sql = athenas.sql_direto('2024-01-01')
+    assert sql.count('SET TRANSACTION') == 1 and 'SET TRANSACTION READ ONLY ISOLATION LEVEL SNAPSHOT;' in sql
+    assert sql.index('READ ONLY') < sql.index('TABENTRADASAIDA')           # antes de tocar em qualquer tabela
+    assert sql.startswith('SET BAIL ON;') and "'#fim'" in sql
+    import re
+    assert not re.search(r'\b(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|GRANT|EXECUTE)\b', sql.upper())
+
+
+def test_leitura_direta_cortada_e_recusada():
+    tudo = '#notas\na|1\n\n#itens\nb|2\nc|3\n#clientes\nd|4\n#produtos\ne|5\n#fim\n'
+    assert {k: len(v) for k, v in athenas.separar_direto(tudo).items()} == \
+        {'notas': 1, 'itens': 2, 'clientes': 1, 'produtos': 1, 'fim': 0}
+    for ruim in (tudo.replace('#fim\n', ''), tudo.replace('b|2\nc|3\n', ''), tudo.split('#clientes')[0], ''):
+        with pytest.raises(ValueError):
+            athenas.separar_direto(ruim)
+
+
+def test_carga_com_menos_notas_que_a_anterior_nao_grava(ana):
+    with ana.cursor() as cur:
+        athenas.conferir_tamanho(cur, 10)                                   # primeira carga: nada a comparar
+        cur.execute("INSERT INTO athenas_carga (dados_ate, notas) VALUES ('2026-12-14', 1000)")
+        athenas.conferir_tamanho(cur, 1003)
+        with pytest.raises(SystemExit):
+            athenas.conferir_tamanho(cur, 600)
+        athenas.conferir_tamanho(cur, 600, forcar=True)

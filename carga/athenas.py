@@ -1,13 +1,16 @@
 """Carga noturna do ERP Athenas (Firebird) no banco analítico — notas, clientes e produtos.
 
-O banco do Athenas NUNCA é aberto no servidor do cliente: a carga lê uma CÓPIA do arquivo .fdb
+O ARQUIVO do banco do Athenas nunca é aberto pelo compartilhamento: a carga da noite lê uma CÓPIA do .fdb
 (copiada de madrugada e conferida — ver Sollis/infra/athenas/). O Firebird 5 roda num contêiner
 só para ler a cópia; o usuário do banco é o SYSDBA do próprio contêiner.
 
     python -I -X utf8 carga/athenas.py exportar <copia.fdb> <empresa> <pasta_saida>
+    python -I -X utf8 carga/athenas.py exportar-direto <host/porta:banco> <empresa> <pasta_saida>
     python -I -X utf8 carga/athenas.py carregar <pasta_export> <regras.json> [--aplicar]
     python -I -X utf8 carga/athenas.py vender      # refaz vínculo + venda pelo ERP com o que já está carregado
 
+`exportar-direto` (15/12/2026) lê o banco em uso pela rede, com usuário próprio de leitura (FB_USUARIO/FB_SENHA) e
+SEMPRE em transação somente leitura: menos de 1 min, contra ~3h30 da cópia do arquivo. Gera os mesmos arquivos.
 `exportar` gera notas_<emp>.psv, itens_<emp>.psv, clientes_<emp>.psv e produtos_<emp>.psv.
 `carregar` lê as pastas de todas as empresas listadas nas regras e grava as tabelas athenas_*:
     athenas_nota      cabeçalho das saídas (venda sim/não pela régua de tipos de movimento)
@@ -97,6 +100,59 @@ def exportar(fdb, empresa, saida, desde='2024-01-01'):
         linhas = [ln.strip() for ln in texto.splitlines() if '|' in ln]
         (saida / f'{nome}_{empresa}.psv').write_text('\n'.join(linhas) + '\n', encoding='utf-8')
         print(f'{nome}_{empresa}: {len(linhas)} registros')
+
+
+def sql_direto(desde):
+    """As quatro consultas numa transação só, SOMENTE LEITURA e SNAPSHOT (a mesma foto do banco para notas e itens).
+    Cada bloco é aberto por uma linha #nome; #fim prova que a leitura chegou até o final."""
+    partes = ['SET BAIL ON;', 'SET HEADING OFF;', 'COMMIT;', 'SET TRANSACTION READ ONLY ISOLATION LEVEL SNAPSHOT;']
+    for nome, sql in sqls(desde).items():
+        partes += [f"SELECT '#{nome}' FROM RDB$DATABASE;", sql.replace('SET HEADING OFF;\n', '').strip()]
+    return '\n'.join(partes + ["SELECT '#fim' FROM RDB$DATABASE;", 'COMMIT;', ''])
+
+
+def separar_direto(texto):
+    """Saída do isql → {bloco: [linhas]}. Sem o #fim, ou sem algum bloco, a leitura foi cortada: erro."""
+    blocos, atual = {}, None
+    for ln in (x.strip() for x in texto.splitlines()):
+        if ln.startswith('#') and '|' not in ln:
+            atual = ln[1:]
+            blocos[atual] = []
+        elif atual and '|' in ln:
+            blocos[atual].append(ln)
+    faltam = [n for n in ('notas', 'itens', 'clientes', 'produtos', 'fim') if n not in blocos]
+    vazios = [n for n in ('notas', 'itens', 'clientes', 'produtos') if n in blocos and not blocos[n]]
+    if faltam or vazios:
+        raise ValueError(f'leitura incompleta (faltou {faltam}, vazio {vazios})')
+    return blocos
+
+
+def exportar_direto(conexao, empresa, saida, desde='2024-01-01'):
+    saida = Path(saida).resolve()
+    saida.mkdir(parents=True, exist_ok=True)
+    usuario, senha = os.getenv('FB_USUARIO', ''), os.getenv('FB_SENHA', '')
+    if not usuario or not senha:
+        raise SystemExit('faltam FB_USUARIO e FB_SENHA')
+    # a senha vai pelo ambiente (não aparece na lista de processos); FB_REDE = rede do contêiner da VPN
+    rede = ['--network', os.environ['FB_REDE']] if os.getenv('FB_REDE') else []
+    cmd = ['docker', 'run', '--rm', '-i', *rede, '-e', 'ISC_USER', '-e', 'ISC_PASSWORD', '--entrypoint',
+           '/opt/firebird/bin/isql', 'firebirdsql/firebird:5', '-q', '-i', '/dev/stdin', conexao]
+    try:
+        r = subprocess.run(cmd, input=sql_direto(desde).encode('utf-8'), capture_output=True, timeout=900,
+                           env=dict(os.environ, ISC_USER=usuario, ISC_PASSWORD=senha, MSYS_NO_PATHCONV='1'))
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f'empresa {empresa}: o banco não terminou de responder em 15 min') from None
+    texto = r.stdout.decode('cp1252', errors='replace')
+    erros = r.stderr.decode('cp1252', errors='replace').strip()
+    if r.returncode != 0 or 'Statement failed' in texto + erros:
+        raise SystemExit(f'empresa {empresa}: o banco recusou a leitura — {" ".join(erros.split())[:300] or texto[:300]}')
+    try:
+        blocos = separar_direto(texto)
+    except ValueError as e:
+        raise SystemExit(f'empresa {empresa}: {e}') from None
+    for nome in ('notas', 'itens', 'clientes', 'produtos'):
+        (saida / f'{nome}_{empresa}.psv').write_text('\n'.join(blocos[nome]) + '\n', encoding='utf-8')
+    print(f'empresa {empresa}: ' + ' · '.join(f'{len(blocos[n])} {n}' for n in ('notas', 'itens', 'clientes', 'produtos')))
 
 
 # ───────────────────────────── carga ─────────────────────────────
@@ -604,6 +660,17 @@ def vendas_do_erp(cur, desde=VENDAS_DESDE, dono_sem_carteira=None, app=None):
     return {**res, 'total': dict(zip(('linhas', 'valor', 'clientes', 'notas', 'de', 'ate'), t))}
 
 
+def conferir_tamanho(cur, n_notas, forcar=False):
+    """O histórico de notas só cresce: leitura com bem menos notas que a anterior veio cortada — não grava."""
+    cur.execute("SELECT to_regclass('athenas_carga')")
+    if forcar or not cur.fetchone()[0]:
+        return
+    cur.execute("SELECT notas FROM athenas_carga ORDER BY id DESC LIMIT 1")
+    r = cur.fetchone()
+    if r and r[0] and n_notas < r[0] * 0.98:
+        raise SystemExit(f'leitura suspeita: {n_notas} notas, a anterior tinha {r[0]} — nada gravado (--forcar ignora)')
+
+
 def revincular_da_base(cur):
     """Refaz o vínculo cliente/produto com as tabelas athenas_* JÁ carregadas (sem os arquivos exportados) — para
     trocar a fonte da venda sem esperar a próxima cópia do banco. Mesma regra do `carregar`."""
@@ -637,7 +704,8 @@ def _venda_e_regras(c, app_c):
     with c.cursor() as cur:
         print('venda pelo ERP:', vendas_do_erp(cur, app=app_c))
         enriquecer(cur)
-    c.commit()
+    # sem commit aqui: `reaplicar` fecha a transação. De dia tem gente no painel, e a venda entre as empresas não
+    # pode aparecer nem por um instante (o cache guardaria)
     import regras_cliente   # empresa do grupo / vendedor por divisão (ficha do cliente)
     print('regras dos clientes (linhas fora, linhas por divisão):', regras_cliente.reaplicar(app_c, c, depois_da_carga=True))
 
@@ -670,6 +738,9 @@ def main(argv):
         c.close()
         print(f"gravado em {banco} ({datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC) — renove o cache do app")
         return
+    if len(argv) >= 5 and argv[1] == 'exportar-direto':
+        exportar_direto(argv[2], argv[3], argv[4])
+        return
     if len(argv) >= 5 and argv[1] == 'exportar':
         exportar(argv[2], argv[3], argv[4], argv[5] if len(argv) > 5 and not argv[5].startswith('-') else '2024-01-01')
         return
@@ -684,6 +755,7 @@ def main(argv):
             raise SystemExit(f"ANALYTICS_DB_NAME='{banco}': aponte para o banco analítico da Sollis.")
         c = conectar(banco)
         with c.cursor() as cur:
+            conferir_tamanho(cur, len(notas), '--forcar' in argv)
             vincular(notas, itens, clientes, produtos, cur)
         relatorio(notas, itens, clientes, produtos)
         if '--aplicar' in argv:
