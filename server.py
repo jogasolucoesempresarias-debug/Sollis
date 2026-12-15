@@ -6553,6 +6553,99 @@ def api_vendedores_pdf():
         'Content-Disposition': f'attachment; filename="vendedores-{arq or "equipe"}-{date.today().isoformat()}.pdf"'})
 
 
+def _tabela_por_divisao():
+    """Vendedor × divisão (Ácidos, Águas…) com os MESMOS filtros e a mesma lista do ranking (Sollis 15/12/2026).
+    Colunas = divisões com venda no período, da maior para a menor."""
+    filtrados, periodo = _vendedores_filtrados()
+    linhas, tot = {}, {}
+    if filtrados and CONFIG['data_source'] == 'postgres':
+        for cu, cd, v in provider_sql.vendedores_por_divisao(_rbac_sql(), periodo, [x['codusur'] for x in filtrados]):
+            cod = 'null' if cd is None else str(cd)
+            linhas.setdefault(cu, {})[cod] = round(v, 2)
+            tot[cod] = tot.get(cod, 0) + v
+    nomes = _carregar_deptos_map()['deptos'] if tot else {}
+    total = sum(tot.values())
+    divisoes = [{'codepto': c, 'nome': nomes.get(c) or ('Sem divisão' if c == 'null' else f'Divisão {c}'),
+                 'venda': round(v, 2), 'share': v / total if total else 0}
+                for c, v in sorted(tot.items(), key=lambda x: -x[1])]
+    vend = [{'codusur': x['codusur'], 'nome': x.get('nome') or f"Vendedor {x['codusur']}", 'por': linhas.get(x['codusur'], {}),
+             'venda': round(sum(linhas.get(x['codusur'], {}).values()), 2)} for x in filtrados]
+    vend.sort(key=lambda x: (-x['venda'], x['nome']))
+    d0, d1 = provider_sql.periodo_sql(periodo)
+    return {'divisoes': divisoes, 'vendedores': vend, 'total': round(total, 2), 'de': d0.isoformat(), 'ate': d1.isoformat()}
+
+
+@app.route('/api/vendedores/divisoes')
+@login_required
+def api_vendedores_divisoes():
+    if session.get('role') == 'vendedor':
+        return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
+    return jsonify({'ok': True, **_tabela_por_divisao()})
+
+
+@app.route('/api/vendedores/divisoes/clientes')
+@login_required
+def api_vendedores_divisoes_clientes():
+    """Clientes de um valor da tabela. ?vendedor= (vazio = todos os da tela) &divisao= (vazio = todas)."""
+    if session.get('role') == 'vendedor':
+        return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
+    filtrados, periodo = _vendedores_filtrados()
+    vend, div = request.args.get('vendedor') or None, request.args.get('divisao') or None
+    cods = [x['codusur'] for x in filtrados if vend is None or str(x['codusur']) == vend]
+    if div is not None and div != 'null' and not div.isdigit():
+        return jsonify({'ok': False, 'error': 'Divisão inválida'}), 400
+    cli = provider_sql.clientes_da_divisao(_rbac_sql(), periodo, cods, div) if cods else []
+    return jsonify({'ok': True, 'clientes': cli, 'total': round(sum(c['venda'] for c in cli), 2)})
+
+
+@app.route('/api/vendedores/divisoes/pdf')
+@login_required
+def api_vendedores_divisoes_pdf():
+    from datetime import date
+    if session.get('role') == 'vendedor':
+        return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
+    return Response(_gerar_pdf_divisoes(_tabela_por_divisao()), mimetype='application/pdf', headers={
+        'Content-Disposition': f'attachment; filename="vendas-por-divisao-{date.today().isoformat()}.pdf"'})
+
+
+def _gerar_pdf_divisoes(t):
+    from datetime import date
+    from io import BytesIO
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import cm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    brl = lambda v: '—' if not v else 'R$ ' + f'{v:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')   # noqa: E731
+    br = lambda s: date.fromisoformat(s).strftime('%d/%m/%Y')                                                       # noqa: E731
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=1.2*cm, rightMargin=1.2*cm, topMargin=1.2*cm,
+                            bottomMargin=1.2*cm, title='Venda por vendedor e divisão')
+    st = getSampleStyleSheet()
+    emp = _empresas_validas().get(_empresa_req()) if _empresa_req() else None
+    story = [Paragraph('<b>JOGA Analytics</b> — Venda por vendedor e divisão', ParagraphStyle('t', parent=st['Heading1'], fontSize=14)),
+             Paragraph(f"{emp or 'Todas as empresas'} · {br(t['de'])} a {br(t['ate'])} · gerado em {date.today():%d/%m/%Y}",
+                       ParagraphStyle('s', parent=st['Normal'], fontSize=8, textColor=colors.HexColor('#475569'))), Spacer(1, 0.3*cm)]
+    if not t['divisoes']:
+        story.append(Paragraph('Sem venda no período.', st['Normal']))
+    else:
+        cods = [d['codepto'] for d in t['divisoes']]
+        dados = [['Vendedor', 'Total'] + [d['nome'].title() for d in t['divisoes']]]
+        dados += [[v['nome'][:24], brl(v['venda'])] + [brl(v['por'].get(c)) for c in cods] for v in t['vendedores']]
+        dados.append(['TOTAL', brl(t['total'])] + [brl(d['venda']) for d in t['divisoes']])
+        dados.append(['% do total', '100%'] + [f"{d['share'] * 100:.1f}%".replace('.', ',') for d in t['divisoes']])
+        tab = Table(dados, repeatRows=1, hAlign='LEFT')
+        tab.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1e293b')), ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'), ('FONTNAME', (0, -2), (-1, -1), 'Helvetica-Bold'),
+            ('BACKGROUND', (0, -2), (-1, -1), colors.HexColor('#e2e8f0')), ('FONTNAME', (1, 1), (1, -1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, -1), 7 if len(cods) > 7 else 8), ('GRID', (0, 0), (-1, -1), 0.3, colors.HexColor('#cbd5e1')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -3), [colors.white, colors.HexColor('#f8fafc')]), ('ALIGN', (1, 0), (-1, -1), 'RIGHT')]))
+        story.append(tab)
+    doc.build(story)
+    return buf.getvalue()
+
+
 def _periodo_serie(periodo):
     """Gráfico mês a mês: período de um mês só não faz série — vira os últimos 12 meses (igual à tela)."""
     from datetime import date

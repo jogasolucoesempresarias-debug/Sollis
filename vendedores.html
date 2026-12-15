@@ -64,6 +64,15 @@
   .spinner { width: 36px; height: 36px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .hidden { display: none !important; }
+  .abas { display: flex; gap: 8px; margin-bottom: 14px; }
+  #tabDiv th { cursor: default; } #tabDiv th:hover { color: var(--text-dim); } #tabDiv tbody tr { cursor: default; }
+  #tabDiv th:first-child, #tabDiv td:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+  #tabDiv thead th:first-child { background: var(--surface2); z-index: 3; }
+  #tabDiv td.num button { all: unset; cursor: pointer; } #tabDiv td.num button:hover, #tabDiv td.num button:focus-visible { color: var(--accent); text-decoration: underline; }
+  #tabDiv .tot td { font-weight: 700; background: var(--surface2); } #tabDiv .zero { color: var(--text-dim); opacity: .5; }
+  .mfundo { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 1100; display: flex; align-items: center; justify-content: center; padding: 14px; }
+  .mcaixa { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; width: min(680px, 100%); max-height: 84vh; display: flex; flex-direction: column; }
+  .mcaixa .cab { display: flex; justify-content: space-between; gap: 12px; align-items: start; padding: 14px 16px; border-bottom: 1px solid var(--border); }
   .row-gradient { background-image: linear-gradient(90deg, transparent 0%, transparent 95%, var(--strip-color, transparent) 100%); }
 </style>
 </head>
@@ -120,6 +129,19 @@
     </div>
   </div>
 
+  <div class="abas" role="tablist">
+    <button class="btn-sm" id="aba_ranking" role="tab" onclick="trocarAba('ranking')">Ranking</button>
+    <button class="btn-sm" id="aba_divisao" role="tab" onclick="trocarAba('divisao')">Por divisão</button>
+  </div>
+
+  <div id="viewDivisao" class="hidden">
+    <div class="table-card">
+      <div class="table-info"><span id="div_info">Carregando…</span><span style="font-size:0.74rem;">clique num valor → os clientes que o formam</span></div>
+      <div class="table-scroll" style="max-height:70vh;"><table id="tabDiv"><thead></thead><tbody></tbody></table></div>
+    </div>
+  </div>
+
+  <div id="viewRanking">
   <div class="charts-grid">
     <div class="chart-card">
       <h3 id="h_top10">Top 10 por venda (últimos 12 meses)</h3>
@@ -163,7 +185,16 @@
       </table>
     </div>
   </div>
+  </div>
 
+</div>
+
+<div id="mClientes" class="mfundo hidden" onclick="if (event.target === this) fecharClientes()">
+  <div class="mcaixa" role="dialog" aria-modal="true" aria-labelledby="mTitulo">
+    <div class="cab"><div><strong id="mTitulo"></strong><div id="mSub" style="font-size:.78rem;color:var(--text-dim);margin-top:3px;"></div></div>
+      <button class="btn-sm" onclick="fecharClientes()">Fechar</button></div>
+    <div style="overflow:auto;"><table><thead><tr><th>Cliente</th><th class="num">Venda</th><th class="num">Notas</th><th class="num">Última</th></tr></thead><tbody id="mCorpo"></tbody></table></div>
+  </div>
 </div>
 
 <script>
@@ -233,7 +264,75 @@ async function loadVendedores() {
   _todos = _filtros.codusur ? _base.filter(v => String(v.codusur) === _filtros.codusur) : _base;
   popularFiltrosDinamicos();
   renderTudo();
+  if (_aba === 'divisao') await carregarDivisao();
 }
+
+// ── Por divisão: vendedor × divisão (Ácidos, Águas…), com os filtros da tela ──
+let _aba = location.hash === '#divisao' ? 'divisao' : 'ranking';
+let _div = null, _divSeq = 0;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dataBR = s => s ? s.slice(0, 10).split('-').reverse().join('/') : '—';
+
+function paramsTela() {
+  const p = new URLSearchParams({ tipovend: _filtros.tipovend, incluir_internos: _filtros.internos ? 'true' : 'false',
+                                  periodo: Periodo.valor('vendedores') });
+  if (_filtros.supervisor) p.set('supervisor', _filtros.supervisor);
+  if (_filtros.uf) p.set('uf', _filtros.uf);
+  if (_filtros.codusur) p.set('codusur', _filtros.codusur);
+  return p;
+}
+
+function pintarAba() {
+  for (const a of ['ranking', 'divisao']) {
+    const b = document.getElementById('aba_' + a);
+    b.classList.toggle('active', a === _aba); b.setAttribute('aria-selected', a === _aba);
+  }
+  document.getElementById('viewRanking').classList.toggle('hidden', _aba !== 'ranking');
+  document.getElementById('viewDivisao').classList.toggle('hidden', _aba !== 'divisao');
+}
+
+function trocarAba(a) {
+  _aba = a; history.replaceState(null, '', a === 'divisao' ? '#divisao' : location.pathname + location.search);
+  pintarAba();
+  if (a === 'divisao') carregarDivisao(); else renderTudo();   // gráfico escondido nasce sem tamanho: redesenha
+}
+
+async function carregarDivisao() {
+  const seq = ++_divSeq, info = document.getElementById('div_info');
+  info.textContent = 'Carregando…';
+  let d;
+  try { d = await fetchJSON('/api/vendedores/divisoes?' + paramsTela()); }
+  catch (e) { if (seq === _divSeq) info.textContent = 'Não carregou: ' + e.message; return; }
+  if (seq !== _divSeq) return;
+  _div = d;
+  info.innerHTML = `<strong>${dataBR(d.de)} a ${dataBR(d.ate)}</strong> · ${d.vendedores.length} vendedores · ${BRL2.format(d.total)}`;
+  const tab = document.getElementById('tabDiv');
+  if (!d.divisoes.length) { tab.tHead.innerHTML = ''; tab.tBodies[0].innerHTML = '<tr><td style="padding:22px;">Sem venda neste período com estes filtros.</td></tr>'; return; }
+  const cel = (v, cu, cd) => v ? `<td class="num"><button onclick="abrirClientes('${cu}','${cd}')">${BRL2.format(v)}</button></td>` : '<td class="num zero">—</td>';
+  tab.tHead.innerHTML = '<tr><th>Vendedor</th><th class="num">Total</th>' + d.divisoes.map(x => `<th class="num">${esc(x.nome)}</th>`).join('') + '</tr>';
+  tab.tBodies[0].innerHTML = d.vendedores.map(v => `<tr><td><a href="/vendedor/${v.codusur}">${esc(v.nome)}</a></td>${cel(v.venda, v.codusur, '').replace('<button', '<button style="font-weight:700"')}`
+      + d.divisoes.map(x => cel(v.por[x.codepto], v.codusur, x.codepto)).join('') + '</tr>').join('')
+    + `<tr class="tot"><td>TOTAL</td>${cel(d.total, '', '')}${d.divisoes.map(x => cel(x.venda, '', x.codepto)).join('')}</tr>`
+    + `<tr class="tot"><td>% do total</td><td class="num">100%</td>${d.divisoes.map(x => `<td class="num">${PCT(x.share)}</td>`).join('')}</tr>`;
+}
+
+let _cliSeq = 0;
+async function abrirClientes(cu, cd) {
+  const v = _div.vendedores.find(x => String(x.codusur) === cu), x = _div.divisoes.find(y => y.codepto === cd), seq = ++_cliSeq;
+  document.getElementById('mTitulo').textContent = `${v ? v.nome : 'Todos os vendedores'} · ${x ? x.nome : 'todas as divisões'}`;
+  document.getElementById('mSub').textContent = 'Carregando…';
+  document.getElementById('mCorpo').innerHTML = '';
+  document.getElementById('mClientes').classList.remove('hidden');
+  const p = paramsTela(); if (cu) p.set('vendedor', cu); if (cd) p.set('divisao', cd);
+  try {
+    const d = await fetchJSON('/api/vendedores/divisoes/clientes?' + p);
+    if (seq !== _cliSeq) return;
+    document.getElementById('mSub').textContent = `${dataBR(_div.de)} a ${dataBR(_div.ate)} · ${d.clientes.length} cliente(s) · ${BRL2.format(d.total)}`;
+    document.getElementById('mCorpo').innerHTML = d.clientes.map(c => `<tr style="cursor:default"><td>${esc(c.cliente)}</td><td class="num">${BRL2.format(c.venda)}</td><td class="num">${c.notas}</td><td class="num">${dataBR(c.ultima)}</td></tr>`).join('');
+  } catch (e) { if (seq === _cliSeq) document.getElementById('mSub').textContent = 'Não carregou: ' + e.message; }
+}
+function fecharClientes() { _cliSeq++; document.getElementById('mClientes').classList.add('hidden'); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharClientes(); });
 
 let _supMap = {};  // {codsupervisor_str: {nome, tipo}}
 
@@ -471,13 +570,8 @@ function aplicarFiltros() {
   loadVendedores();
 }
 
-function exportarPDF() {
-  const p = new URLSearchParams({ tipovend: _filtros.tipovend, incluir_internos: _filtros.internos ? 'true' : 'false',
-                                  periodo: Periodo.valor('vendedores') });
-  if (_filtros.supervisor) p.set('supervisor', _filtros.supervisor);
-  if (_filtros.uf) p.set('uf', _filtros.uf);
-  if (_filtros.codusur) p.set('codusur', _filtros.codusur);
-  window.location.href = '/api/vendedores/pdf?' + p.toString();
+function exportarPDF() {   // o PDF é o da aba que está aberta
+  window.location.href = (_aba === 'divisao' ? '/api/vendedores/divisoes/pdf?' : '/api/vendedores/pdf?') + paramsTela().toString();
 }
 
 function limparFiltros() {
@@ -517,6 +611,7 @@ async function carregarTudo() {
     aoMudar: () => { rotularPeriodoV(); loadVendedores(); },
   });
   rotularPeriodoV();
+  pintarAba();
   try {
     await loadMe();
     await loadSupervisores();   // popula _supMap antes do dropdown

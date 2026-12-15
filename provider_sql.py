@@ -695,6 +695,38 @@ def ranking_vendedores_dados(rbac, periodo="12m"):
     return atual, anterior_idx, metricas_idx
 
 
+def vendedores_por_divisao(rbac, periodo, codusurs):
+    """[(codusur, codepto, venda)] no período, só dos vendedores pedidos — a mesma venda do ranking, aberta por divisão."""
+    d0, d1 = periodo_sql(periodo)
+    w = escopo_where(rbac, "faturamento_vendas")
+    with analytics_conn() as c:
+        cur = c.cursor()
+        cur.execute(f"""SELECT codusur, codepto, {VB} v FROM faturamento_vendas
+                        WHERE dtsaida BETWEEN %s AND %s AND codusur = ANY(%s){w} GROUP BY 1, 2""",
+                    (d0, d1, [int(x) for x in codusurs]))
+        return [(cu, cd, float(v)) for cu, cd, v in cur.fetchall() if v]
+
+
+def clientes_da_divisao(rbac, periodo, codusurs, codepto=None):
+    """Clientes que formam um valor da tabela vendedor × divisão. `codepto` None = todas; 'null' = sem divisão."""
+    d0, d1 = periodo_sql(periodo)
+    w = escopo_where(rbac, "faturamento_vendas")
+    dim, args = "", [d0, d1, [int(x) for x in codusurs]]
+    if codepto == 'null':
+        dim = " AND codepto IS NULL"
+    elif codepto is not None:
+        dim = " AND codepto = %s"
+        args.append(int(codepto))
+    with analytics_conn() as c:
+        cur = c.cursor()
+        cur.execute(f"""SELECT codcli, max(cliente), {VB} v, count(DISTINCT numtransvenda) FILTER (WHERE codoper='S'),
+                               max(dtsaida) FILTER (WHERE codoper='S')
+                        FROM faturamento_vendas WHERE dtsaida BETWEEN %s AND %s AND codusur = ANY(%s){dim}{w}
+                        GROUP BY codcli HAVING {VB} <> 0 ORDER BY v DESC, codcli""", args)
+        return [{'codcli': cc, 'cliente': n, 'venda': float(v), 'notas': k, 'ultima': u.isoformat() if u else None}
+                for cc, n, v, k, u in cur.fetchall()]
+
+
 def atendimentos_rca(anomes_ini, anomes_fim):
     """[(codusur, codcli, anomes, 1ª data no mês, skus, deptos, marcas, pedidos)] com VENDA BRUTA
     > 0 entre os dois meses (inclusive) — GLOBAL. Espelha _carregar_atendimentos_rca."""
